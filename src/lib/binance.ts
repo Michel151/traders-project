@@ -27,8 +27,9 @@ export type Interval = (typeof INTERVALS)[number];
 
 type RawKline = [number, string, string, string, string, string, ...unknown[]];
 
-export async function fetchCandles(symbol: string, interval: Interval, limit = 500): Promise<Candle[]> {
-  const res = await fetch(`${REST}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`);
+export async function fetchCandles(symbol: string, interval: Interval, limit = 500, endTimeMs?: number): Promise<Candle[]> {
+  const end = endTimeMs ? `&endTime=${endTimeMs}` : "";
+  const res = await fetch(`${REST}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}${end}`);
   if (!res.ok) throw new Error(`Binance klines ${res.status}`);
   const rows = (await res.json()) as RawKline[];
   return rows.map((k) => ({

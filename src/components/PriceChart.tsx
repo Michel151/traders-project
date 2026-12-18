@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AreaSeries,
+  BarSeries,
   CandlestickSeries,
   ColorType,
   CrosshairMode,
@@ -19,6 +21,8 @@ import {
 import { INTERVALS, fetchCandles, formatPrice, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { defOf, instanceTitle, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
 import type { Instrument } from "@/lib/markets";
+import { TIMEZONES, formatDateTime, localZoneName, tickFormatter } from "@/lib/chartTime";
+import { CHART_TYPES, heikinAshi, type ChartType } from "@/lib/chartTypes";
 import { alertId, type PriceAlert } from "@/lib/alerts";
 import { drawingId } from "@/lib/drawings";
 import { TOOLS, toolDef, type Drawing, type ToolType } from "@/lib/drawings";
@@ -28,7 +32,7 @@ import DrawingSettings from "./DrawingSettings";
 import DrawingToolbar from "./DrawingToolbar";
 import IndicatorDialog from "./IndicatorDialog";
 import IndicatorSettings from "./IndicatorSettings";
-import { BellIcon, ChevronIcon, EyeIcon, EyeOffIcon, FxIcon, GearIcon, XIcon } from "./icons";
+import { BellIcon, CameraIcon, ChevronIcon, FullscreenIcon, EyeIcon, EyeOffIcon, FxIcon, GearIcon, XIcon } from "./icons";
 
 const UP = "#10b981";
 const DOWN = "#ef4444";
@@ -58,6 +62,16 @@ function fmtVal(v: number | undefined) {
   const a = Math.abs(v);
   const d = a >= 1000 ? 2 : a >= 10 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : 6;
   return v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+const PREFS_KEY = "tradedesk.chart.prefs.v1";
+type Prefs = { chartType: ChartType; tz: string };
+function loadPrefs(): Prefs {
+  try {
+    return { chartType: "candles", tz: "local", ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+  } catch {
+    return { chartType: "candles", tz: "local" };
+  }
 }
 
 type Rendered = { series: Record<string, ISeriesApi<SeriesType>>; outputs: Record<string, number[]>; pane: number };
@@ -91,6 +105,14 @@ export default function PriceChart({
   const chart = useRef<IChartApi | null>(null);
   const candleSeries = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volSeries = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const altSeries = useRef<ISeriesApi<"Bar"> | ISeriesApi<"Line"> | ISeriesApi<"Area"> | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [prefs, setPrefs] = useState<Prefs>(() => (typeof window === "undefined" ? { chartType: "candles", tz: "local" } : loadPrefs()));
+  const chartTypeRef = useRef(prefs.chartType);
+  const loadingMore = useRef(false);
+  const loadMoreRef = useRef<(() => Promise<void>) | null>(null);
+  const noMoreHistory = useRef(false);
+  const [historyNote, setHistoryNote] = useState<string | null>(null);
   const rendered = useRef<Map<string, Rendered>>(new Map());
   const data = useRef<Candle[]>([]);
   const current = useRef(indicators);
@@ -170,6 +192,19 @@ export default function PriceChart({
     setSnap({ candles: [...d], outputs, panes });
   }, []);
 
+  /** Push all candles to the main series, honouring the chart type. */
+  const paintMain = useCallback(() => {
+    const d = data.current;
+    const type = chartTypeRef.current;
+    candleSeries.current?.setData((type === "heikin" ? heikinAshi(d) : d).map(toBar));
+    volSeries.current?.setData(d.map(toVol));
+    const alt = altSeries.current;
+    if (alt) {
+      if (type === "bars") (alt as ISeriesApi<"Bar">).setData(d.map(toBar));
+      else (alt as ISeriesApi<"Line">).setData(d.map((c) => ({ time: t(c), value: c.close })));
+    }
+  }, []);
+
   // Create the chart once.
   useEffect(() => {
     if (!box.current) return;
@@ -186,6 +221,13 @@ export default function PriceChart({
       rightPriceScale: { borderColor: "#27272a" },
       timeScale: { borderColor: "#27272a", timeVisible: true, rightOffset: 8 },
     });
+
+    // Load older candles when the user scrolls near the left edge (Binance only; Yahoo serves a fixed range).
+    const onRange = (r: { from: number; to: number } | null) => {
+      if (!r || r.from > 15 || loadingMore.current || noMoreHistory.current) return;
+      loadMoreRef.current?.();
+    };
+    c.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     candleSeries.current = c.addSeries(CandlestickSeries, {
       upColor: UP,
       downColor: DOWN,
@@ -215,6 +257,7 @@ export default function PriceChart({
     return () => {
       ro.disconnect();
       c.unsubscribeCrosshairMove(onMove);
+      c.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       c.remove();
       chart.current = null;
       setApi(null);
@@ -277,18 +320,47 @@ export default function PriceChart({
   useEffect(() => {
     let cancelled = false;
     data.current = [];
-    candleSeries.current?.setData([]);
-    volSeries.current?.setData([]);
+    noMoreHistory.current = source !== "binance";
+    loadingMore.current = false;
+    paintMain();
     renderIndicators();
+
+    loadMoreRef.current = async () => {
+      const first = data.current[0];
+      if (!first || noMoreHistory.current || source !== "binance") return;
+      loadingMore.current = true;
+      setHistoryNote("Loading older candles…");
+      try {
+        const older = await fetchCandles(symbol, interval, 1000, first.time * 1000 - 1);
+        if (cancelled) return;
+        const fresh = older.filter((c) => c.time < first.time);
+        if (!fresh.length) noMoreHistory.current = true;
+        else {
+          data.current = [...fresh, ...data.current];
+          paintMain();
+          renderIndicators();
+        }
+        setHistoryNote(null);
+      } catch {
+        setHistoryNote(null);
+      } finally {
+        loadingMore.current = false;
+      }
+    };
 
     const applyLive = (fresh: Candle[]) => {
       if (!data.current.length) return;
       merge(data.current, fresh);
-      for (const c of fresh) {
-        if (c.time < data.current[data.current.length - 1].time) continue;
-        candleSeries.current?.update(toBar(c));
-        volSeries.current?.update(toVol(c));
-      }
+      if (chartTypeRef.current === "heikin") paintMain();
+      else
+        for (const c of fresh) {
+          if (c.time < data.current[data.current.length - 1].time) continue;
+          candleSeries.current?.update(toBar(c));
+          volSeries.current?.update(toVol(c));
+          const alt = altSeries.current;
+          if (alt && chartTypeRef.current === "bars") (alt as ISeriesApi<"Bar">).update(toBar(c));
+          else if (alt) (alt as ISeriesApi<"Line">).update({ time: t(c), value: c.close });
+        }
       renderIndicators();
     };
 
@@ -298,8 +370,7 @@ export default function PriceChart({
         if (cancelled) return;
         setError(null);
         data.current = d;
-        candleSeries.current?.setData(d.map(toBar));
-        volSeries.current?.setData(d.map(toVol));
+        paintMain();
         renderIndicators();
         chart.current?.timeScale().fitContent();
         chart.current?.timeScale().scrollToRealTime();
@@ -326,7 +397,74 @@ export default function PriceChart({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [symbol, source, interval, renderIndicators]);
+  }, [symbol, source, interval, renderIndicators, paintMain]);
+
+  // Chart type: style the candle series or swap in a bar / line / area series.
+  useEffect(() => {
+    const c = chart.current;
+    const cs = candleSeries.current;
+    if (!c || !cs) return;
+    chartTypeRef.current = prefs.chartType;
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    if (altSeries.current) {
+      c.removeSeries(altSeries.current);
+      altSeries.current = null;
+    }
+    const type = prefs.chartType;
+    const candleLike = type === "candles" || type === "hollow" || type === "heikin";
+    cs.applyOptions({
+      visible: candleLike,
+      upColor: type === "hollow" ? "rgba(0,0,0,0)" : UP,
+      borderVisible: type === "hollow",
+      borderUpColor: UP,
+      borderDownColor: DOWN,
+    });
+    if (type === "bars") altSeries.current = c.addSeries(BarSeries, { upColor: UP, downColor: DOWN, thinBars: false });
+    if (type === "line") altSeries.current = c.addSeries(LineSeries, { color: "#3b82f6", lineWidth: 2 });
+    if (type === "area")
+      altSeries.current = c.addSeries(AreaSeries, { lineColor: "#3b82f6", topColor: "#3b82f655", bottomColor: "#3b82f605", lineWidth: 2 });
+    paintMain();
+  }, [prefs, paintMain]);
+
+  // Time zone for the axis and crosshair.
+  useEffect(() => {
+    chart.current?.applyOptions({
+      localization: { timeFormatter: (time: number) => formatDateTime(prefs.tz, time) },
+      timeScale: { tickMarkFormatter: tickFormatter(prefs.tz) },
+    });
+  }, [prefs.tz, api]);
+
+  async function snapshot() {
+    const c = chart.current;
+    if (!c) return;
+    const canvas = c.takeScreenshot();
+    const ctx = canvas.getContext("2d");
+    const svgEl = wrap.current?.querySelector("svg.absolute") as SVGSVGElement | null;
+    if (ctx && svgEl) {
+      const xml = new XMLSerializer().serializeToString(svgEl);
+      const img = new Image();
+      await new Promise<void>((res) => {
+        img.onload = () => res();
+        img.onerror = () => res();
+        img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+      });
+      ctx.drawImage(img, 0, 0);
+    }
+    if (ctx) {
+      ctx.font = "600 14px sans-serif";
+      ctx.fillStyle = "#e4e4e7";
+      ctx.fillText(`${instrument.label} · ${interval} · ${formatDateTime(prefs.tz, Math.floor(Date.now() / 1000))}`, 12, 22);
+    }
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = `${instrument.label.replace("/", "")}-${interval}-${new Date().toISOString().slice(0, 16).replace(":", "")}.png`;
+    a.click();
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else root.current?.requestFullscreen();
+  }
 
   // Draw active fixed-price alerts as dashed lines on the chart.
   useEffect(() => {
@@ -497,7 +635,7 @@ export default function PriceChart({
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div ref={root} className="flex h-full flex-col bg-zinc-950">
       <div className="flex flex-wrap items-center gap-1 border-b border-zinc-800 px-3 py-2">
         <span className="mr-3 font-semibold">{instrument.label}</span>
         {INTERVALS.map((i) => (
@@ -510,6 +648,16 @@ export default function PriceChart({
           </button>
         ))}
         <span className="mx-1 h-4 w-px bg-zinc-800" />
+        <select
+          title="Chart type"
+          value={prefs.chartType}
+          onChange={(e) => setPrefs({ ...prefs, chartType: e.target.value as ChartType })}
+          className="rounded bg-transparent px-1 py-0.5 text-xs text-zinc-300 outline-none hover:bg-zinc-800"
+        >
+          {CHART_TYPES.map((c) => (
+            <option key={c.id} value={c.id} className="bg-zinc-900">{c.label}</option>
+          ))}
+        </select>
         <button
           onClick={() => setDialogOpen(true)}
           className="flex items-center gap-1.5 rounded px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
@@ -530,13 +678,32 @@ export default function PriceChart({
             snaps angle · Esc to cancel
           </span>
         )}
-        {source === "yahoo" && <span className="ml-auto text-[11px] text-zinc-500">Refreshes every 15s</span>}
-        {source === "binance" && (
-          <span className="ml-auto flex items-center gap-1 text-[11px] text-emerald-500">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            Live
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-1">
+          {historyNote && <span className="text-[11px] text-zinc-500">{historyNote}</span>}
+          {source === "yahoo" && <span className="text-[11px] text-zinc-500">Refreshes every 15s</span>}
+          {source === "binance" && (
+            <span className="flex items-center gap-1 text-[11px] text-emerald-500">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Live
+            </span>
+          )}
+          <select
+            title="Time zone"
+            value={prefs.tz}
+            onChange={(e) => setPrefs({ ...prefs, tz: e.target.value })}
+            className="ml-2 rounded bg-transparent px-1 py-0.5 text-[11px] text-zinc-400 outline-none hover:bg-zinc-800"
+          >
+            {TIMEZONES.map((z) => (
+              <option key={z.id} value={z.id} className="bg-zinc-900">{z.id === "local" ? `Local (${localZoneName()})` : z.label}</option>
+            ))}
+          </select>
+          <button title="Snapshot (download PNG)" onClick={snapshot} className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
+            <CameraIcon />
+          </button>
+          <button title="Fullscreen" onClick={toggleFullscreen} className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
+            <FullscreenIcon />
+          </button>
+        </div>
       </div>
 
       <div className="flex min-h-0 flex-1">
@@ -592,6 +759,7 @@ export default function PriceChart({
           }
           alertLines={alerts.filter((a) => a.status === "active" && a.price !== undefined)}
           onAlertMove={(id, price) => onAlertsChange((all) => all.map((a) => (a.id === id ? { ...a, price } : a)))}
+          tz={prefs.tz}
           onAlertRemove={(id) => onAlertsChange((all) => all.filter((a) => a.id !== id))}
         />
 

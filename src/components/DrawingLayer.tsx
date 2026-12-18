@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { IChartApi, ISeriesApi, Logical } from "lightweight-charts";
 import type { Candle } from "@/lib/binance";
 import { conditionText, type PriceAlert } from "@/lib/alerts";
+import { formatDateTime } from "@/lib/chartTime";
 import {
   DASH,
   FIBEXT_LEVELS,
@@ -81,6 +82,7 @@ export default function DrawingLayer({
   alertLines,
   onAlertMove,
   onAlertRemove,
+  tz = "local",
 }: {
   chart: IChartApi | null;
   series: ISeriesApi<"Candlestick"> | null;
@@ -101,6 +103,7 @@ export default function DrawingLayer({
   alertLines: PriceAlert[];
   onAlertMove: (id: string, price: number) => void;
   onAlertRemove: (id: string) => void;
+  tz?: string;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0, axisTop: 0 });
@@ -781,7 +784,7 @@ export default function DrawingLayer({
         axisLabels.push({
           kind: "time",
           pos: px.x,
-          text: new Date(t * 1000).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }),
+          text: formatDateTime(tz, t),
         });
     });
   }

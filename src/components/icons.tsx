@@ -53,3 +53,9 @@ export const RedoIcon = ({ className }: P) => (
 export const PencilLockIcon = ({ className }: P) => (
   <svg {...base} className={className}><path d="M4 20l4-1 10-10-3-3L5 16z" /><path d="M14 7l3 3" /></svg>
 );
+export const CameraIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+);
+export const FullscreenIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
+);
