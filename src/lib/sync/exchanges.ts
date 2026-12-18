@@ -2,6 +2,7 @@
 // API keys are passed in per request and never stored or logged on the server.
 import { createHmac } from "node:crypto";
 import { fillsToTrades, type Fill, type SyncedTrade } from "./positions";
+import { fetchViaSecureDns, looksBlocked } from "./secureDns";
 
 export type SyncInput = { apiKey: string; apiSecret: string; sinceMs: number; symbols?: string[] };
 export type SyncOutput = { trades: SyncedTrade[]; warnings: string[]; from: number; to: number };
@@ -35,11 +36,33 @@ export function explainNetworkError(e: unknown, host: string): string {
   return `Could not reach ${host}: ${code || detail}.`;
 }
 
-async function netFetch(url: string, init: RequestInit): Promise<Response> {
+/** Hosts where the normal route failed and secure DNS worked: go straight to secure DNS next time. */
+const useSecureDns = new Set<string>();
+
+/**
+ * fetch with a fallback for blocked networks: if the normal connection fails the way DNS blocking does
+ * (e.g. ERR_TLS_CERT_ALTNAME_INVALID from an ISP block page), retry through secure DNS.
+ */
+async function netFetch(url: string, init: { headers?: Record<string, string>; cache?: RequestCache }, timeoutMs = 20_000): Promise<Response> {
   const host = new URL(url).host;
+  if (!useSecureDns.has(host)) {
+    try {
+      return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (e) {
+      if (!looksBlocked(e)) throw new ExchangeError(explainNetworkError(e, host), 502);
+      try {
+        const res = await fetchViaSecureDns(url, { headers: init.headers }, timeoutMs);
+        useSecureDns.add(host);
+        return res;
+      } catch (e2) {
+        throw new ExchangeError(`${explainNetworkError(e, host)} (The secure DNS workaround also failed: ${explainNetworkError(e2, host)})`, 502);
+      }
+    }
+  }
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+    return await fetchViaSecureDns(url, { headers: init.headers }, timeoutMs);
   } catch (e) {
+    useSecureDns.delete(host);
     throw new ExchangeError(explainNetworkError(e, host), 502);
   }
 }
@@ -55,14 +78,16 @@ export async function diagnose() {
   return Promise.all(
     targets.map(async (t) => {
       const started = Date.now();
+      const host = new URL(t.url).host;
       try {
-        const res = await fetch(t.url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+        const res = await netFetch(t.url, { cache: "no-store" }, 10_000);
         const ms = Date.now() - started;
+        const via = useSecureDns.has(host) ? " via secure DNS (your network blocks the normal route)" : "";
         if (res.status === 451 || res.status === 403)
-          return { ...t, ok: false, message: `HTTP ${res.status}: the exchange refuses this location. Use a VPN set to another country, or run the app elsewhere.` };
-        return { ...t, ok: res.ok, message: res.ok ? `OK (${ms} ms)` : `HTTP ${res.status}` };
+          return { ...t, ok: false, message: `HTTP ${res.status}${via}: the exchange refuses this location. Use a VPN set to another country, or run the app elsewhere.` };
+        return { ...t, ok: res.ok, message: res.ok ? `OK (${ms} ms)${via}` : `HTTP ${res.status}${via}` };
       } catch (e) {
-        return { ...t, ok: false, message: explainNetworkError(e, new URL(t.url).host) };
+        return { ...t, ok: false, message: e instanceof ExchangeError ? e.message : explainNetworkError(e, host) };
       }
     }),
   );
