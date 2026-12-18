@@ -4,57 +4,123 @@ import type { Candle } from "./binance";
 export type ToolType =
   | "trendline"
   | "ray"
+  | "infoline"
   | "extended"
   | "hline"
   | "hray"
   | "vline"
-  | "rect"
+  | "crossline"
+  | "channel"
   | "fib"
+  | "fibext"
+  | "pitchfork"
+  | "brush"
+  | "rect"
+  | "arrow"
+  | "arrowup"
+  | "arrowdown"
+  | "text"
   | "long"
   | "short"
-  | "measure"
-  | "text";
+  | "pricerange"
+  | "daterange"
+  | "measure";
 
 export type Point = { time: number; price: number };
+export type LineStyleName = "solid" | "dashed" | "dotted";
 
 export type Drawing = {
   id: string;
   type: ToolType;
-  points: Point[]; // 1 point (hline, hray, vline, text), 2 points (most), 3 for long/short (entry, stop, target)
+  points: Point[];
   color: string;
   width: number;
+  lineStyle?: LineStyleName;
+  fillOpacity?: number; // 0-1, shapes and channels
+  extendLeft?: boolean; // line tools
+  extendRight?: boolean;
   locked?: boolean;
   text?: string;
+  fontSize?: number;
+  textBg?: boolean; // text with background (callout look)
 };
 
-export type ToolDef = { type: ToolType; label: string; points: 1 | 2; group: "lines" | "shapes" | "fib" | "trade" | "notes"; hotkey?: string };
+export type ToolGroup = "lines" | "fib" | "shapes" | "notes" | "measure";
+
+/** points: how many clicks the tool needs ("free" = brush, drag to draw). */
+export type ToolDef = { type: ToolType; label: string; points: 1 | 2 | 3 | "free"; group: ToolGroup; hotkey?: string };
 
 export const TOOLS: ToolDef[] = [
   { type: "trendline", label: "Trend line", points: 2, group: "lines", hotkey: "Alt+T" },
   { type: "ray", label: "Ray", points: 2, group: "lines" },
+  { type: "infoline", label: "Info line", points: 2, group: "lines" },
   { type: "extended", label: "Extended line", points: 2, group: "lines" },
   { type: "hline", label: "Horizontal line", points: 1, group: "lines", hotkey: "Alt+H" },
-  { type: "hray", label: "Horizontal ray", points: 1, group: "lines" },
+  { type: "hray", label: "Horizontal ray", points: 1, group: "lines", hotkey: "Alt+J" },
   { type: "vline", label: "Vertical line", points: 1, group: "lines", hotkey: "Alt+V" },
-  { type: "rect", label: "Rectangle", points: 2, group: "shapes" },
+  { type: "crossline", label: "Cross line", points: 1, group: "lines", hotkey: "Alt+C" },
+  { type: "channel", label: "Parallel channel", points: 3, group: "lines" },
   { type: "fib", label: "Fib retracement", points: 2, group: "fib", hotkey: "Alt+F" },
-  { type: "long", label: "Long position", points: 2, group: "trade" },
-  { type: "short", label: "Short position", points: 2, group: "trade" },
-  { type: "measure", label: "Measure", points: 2, group: "shapes" },
+  { type: "fibext", label: "Trend-based fib extension", points: 3, group: "fib" },
+  { type: "pitchfork", label: "Pitchfork", points: 3, group: "fib" },
+  { type: "brush", label: "Brush", points: "free", group: "shapes" },
+  { type: "rect", label: "Rectangle", points: 2, group: "shapes", hotkey: "Alt+Shift+R" },
+  { type: "arrow", label: "Arrow", points: 2, group: "shapes" },
+  { type: "arrowup", label: "Arrow mark up", points: 1, group: "shapes" },
+  { type: "arrowdown", label: "Arrow mark down", points: 1, group: "shapes" },
   { type: "text", label: "Text", points: 1, group: "notes" },
+  { type: "long", label: "Long position", points: 2, group: "measure" },
+  { type: "short", label: "Short position", points: 2, group: "measure" },
+  { type: "pricerange", label: "Price range", points: 2, group: "measure" },
+  { type: "daterange", label: "Date range", points: 2, group: "measure" },
+  { type: "measure", label: "Date and price range", points: 2, group: "measure" },
+];
+
+export const GROUPS: { id: ToolGroup; label: string }[] = [
+  { id: "lines", label: "Trend line tools" },
+  { id: "fib", label: "Fib and pitchfork tools" },
+  { id: "shapes", label: "Shapes and brushes" },
+  { id: "notes", label: "Text and notes" },
+  { id: "measure", label: "Forecasting and measurement" },
 ];
 
 export const toolDef = (t: ToolType) => TOOLS.find((d) => d.type === t)!;
+export const LINE_TOOLS: ToolType[] = ["trendline", "ray", "extended", "infoline", "hline", "hray"];
 
 export const DEFAULT_COLORS: Partial<Record<ToolType, string>> = {
   rect: "#a855f7",
   fib: "#94a3b8",
+  fibext: "#94a3b8",
+  pitchfork: "#f97316",
   measure: "#3b82f6",
+  pricerange: "#3b82f6",
+  daterange: "#3b82f6",
   text: "#e4e4e7",
+  arrowup: "#22c55e",
+  arrowdown: "#ef4444",
+  brush: "#f59e0b",
+  channel: "#06b6d4",
 };
-export const PALETTE = ["#3b82f6", "#22c55e", "#ef4444", "#f59e0b", "#a855f7", "#06b6d4", "#e4e4e7", "#f472b6"];
+export const PALETTE = ["#3b82f6", "#22c55e", "#ef4444", "#f59e0b", "#a855f7", "#06b6d4", "#e4e4e7", "#f472b6", "#94a3b8", "#14b8a6"];
+export const DASH: Record<LineStyleName, string | undefined> = { solid: undefined, dashed: "8 5", dotted: "2 4" };
+
+export function newDrawing(type: ToolType, p: Point, id: string): Drawing {
+  const n = toolDef(type).points;
+  return {
+    id,
+    type,
+    points: n === 1 ? [p] : type === "long" || type === "short" ? positionPoints(p, p) : [p, p],
+    color: DEFAULT_COLORS[type] ?? "#3b82f6",
+    width: type === "brush" ? 2 : type === "fib" || type === "fibext" ? 1 : 2,
+    lineStyle: "solid",
+    fillOpacity: ["rect", "channel"].includes(type) ? 0.15 : undefined,
+    text: type === "text" ? "Text" : undefined,
+    fontSize: type === "text" ? 14 : undefined,
+  };
+}
 
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+export const FIBEXT_LEVELS = [0, 0.382, 0.618, 1, 1.272, 1.618, 2.618];
 export const FIB_COLORS = ["#94a3b8", "#ef4444", "#f59e0b", "#22c55e", "#06b6d4", "#3b82f6", "#94a3b8"];
 
 // ---- time <-> logical index (works for future / past times outside the loaded data) ----
@@ -97,8 +163,11 @@ export function linePriceAt(d: Drawing, time: number): number | null {
   if (d.points.length < 2) return null;
   const [a, b] = d.points;
   if (a.time === b.time) return null;
-  if (d.type === "trendline" && (time < Math.min(a.time, b.time) || time > Math.max(a.time, b.time))) return null;
-  if (d.type === "ray" && (b.time - a.time) * (time - a.time) < 0) return null;
+  const lo = Math.min(a.time, b.time);
+  const hi = Math.max(a.time, b.time);
+  const extL = d.type === "extended" || d.extendLeft || (d.type === "ray" && b.time < a.time);
+  const extR = d.type === "extended" || d.extendRight || (d.type === "ray" && b.time > a.time);
+  if ((time < lo && !extL) || (time > hi && !extR)) return null;
   return a.price + ((b.price - a.price) * (time - a.time)) / (b.time - a.time);
 }
 

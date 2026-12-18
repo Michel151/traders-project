@@ -23,9 +23,13 @@ Requires Node.js 20 or newer.
   - No API keys needed for either.
 - **Indicators** (TradingView-style): EMA, SMA, WMA, Bollinger, RSI, MACD, Stochastic, ATR; searchable picker,
   multiple instances, hide/show, settings (inputs + colours), collapsible legend.
-- **Drawing tools**: trend line, ray, extended line, horizontal line/ray, vertical line, rectangle, Fibonacci
-  retracement, long/short position (R:R), measure, text. Select, drag, edit points, colour/width, lock, delete
-  (Del key), magnet (snap to OHLC), hide/clear all. Saved per symbol. Hotkeys: Alt+T/H/V/F.
+- **Drawing tools** (TradingView-style): grouped left toolbar with flyout menus that remember the last tool.
+  Trend line, ray, info line, extended line, horizontal line/ray, vertical line, cross line, parallel channel,
+  Fib retracement, trend-based Fib extension, pitchfork, brush, rectangle, arrow, arrow marks, text, long/short
+  position, price range, date range, date & price range. Floating toolbar (colour, width, line style, settings,
+  alert, clone, lock, remove), settings dialog (style / text / coordinates), right-click menu, axis labels for
+  the selected drawing, Shift to snap angles, magnet, stay-in-drawing mode, lock all, hide all, remove all,
+  undo/redo (Ctrl+Z / Ctrl+Y), clone (Ctrl+D), Delete key. Saved per symbol.
 - **Price alerts**: crossing / crossing up / crossing down at a price or on a drawn line (trend line alerts),
   once or every time. "+" button on the price scale (TradingView style) for one-click alerts or horizontal
   lines; alert lines can be dragged to a new price or cancelled with ×. Toast, sound and browser notification. Alert list in the sidebar. Alt+A creates one.

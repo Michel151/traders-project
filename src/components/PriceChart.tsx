@@ -23,7 +23,8 @@ import { alertId, type PriceAlert } from "@/lib/alerts";
 import { drawingId } from "@/lib/drawings";
 import { TOOLS, toolDef, type Drawing, type ToolType } from "@/lib/drawings";
 import type { AlertDraft } from "./AlertDialog";
-import DrawingLayer from "./DrawingLayer";
+import DrawingLayer, { type ChangeMode } from "./DrawingLayer";
+import DrawingSettings from "./DrawingSettings";
 import DrawingToolbar from "./DrawingToolbar";
 import IndicatorDialog from "./IndicatorDialog";
 import IndicatorSettings from "./IndicatorSettings";
@@ -112,7 +113,18 @@ export default function PriceChart({
   const [api, setApi] = useState<{ chart: IChartApi; series: ISeriesApi<"Candlestick"> } | null>(null);
   const [tool, setTool] = useState<ToolType | null>(null);
   const [magnet, setMagnet] = useState(false);
+  const [stayInDrawing, setStayInDrawing] = useState(false);
+  const [lockAll, setLockAll] = useState(false);
   const [drawingsHidden, setDrawingsHidden] = useState(false);
+  const [settingsFor, setSettingsFor] = useState<Drawing | null>(null);
+  // Undo / redo history of this symbol's drawings.
+  const [history, setHistory] = useState<{ past: Drawing[][]; future: Drawing[][] }>({ past: [], future: [] });
+  const dragging = useRef(false);
+  const [historySymbol, setHistorySymbol] = useState(symbol);
+  if (historySymbol !== symbol) {
+    setHistorySymbol(symbol);
+    setHistory({ past: [], future: [] });
+  }
   const [selectedDrawing, setSelectedDrawing] = useState<string | null>(null);
   // "+" button on the price scale (TradingView style): follows the mouse in the main pane.
   const [plus, setPlus] = useState<{ y: number; x: number; price: number } | null>(null);
@@ -344,7 +356,7 @@ export default function PriceChart({
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (!e.altKey || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
-      const k = e.key.toUpperCase();
+      const k = (e.shiftKey ? "Shift+" : "") + e.key.toUpperCase();
       if (k === "A") {
         e.preventDefault();
         newPriceAlert();
@@ -359,6 +371,51 @@ export default function PriceChart({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [newPriceAlert]);
+
+  /** Drawing changes go through here so they can be undone. A drag is one undo step. */
+  const changeDrawings = useCallback(
+    (next: Drawing[], mode: ChangeMode = "commit") => {
+      if (mode === "transient" && !dragging.current) {
+        dragging.current = true;
+        setHistory((h) => ({ past: [...h.past.slice(-99), drawings], future: [] }));
+      } else if (mode === "commit") {
+        setHistory((h) => ({ past: [...h.past.slice(-99), drawings], future: [] }));
+      }
+      if (mode === "end") dragging.current = false;
+      onDrawingsChange(next);
+    },
+    [drawings, onDrawingsChange],
+  );
+  const undo = useCallback(() => {
+    const prev = history.past[history.past.length - 1];
+    if (!prev) return;
+    setHistory({ past: history.past.slice(0, -1), future: [drawings, ...history.future] });
+    onDrawingsChange(prev);
+    setSelectedDrawing(null);
+  }, [history, drawings, onDrawingsChange]);
+  const redo = useCallback(() => {
+    const next = history.future[0];
+    if (!next) return;
+    setHistory({ past: [...history.past, drawings], future: history.future.slice(1) });
+    onDrawingsChange(next);
+  }, [history, drawings, onDrawingsChange]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (k === "y" || (k === "z" && e.shiftKey)) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
 
   function onWrapMove(e: React.MouseEvent) {
     if (!api || plusMenu) return;
@@ -468,7 +525,9 @@ export default function PriceChart({
         </button>
         {tool && (
           <span className="rounded bg-emerald-600/20 px-2 py-0.5 text-[11px] text-emerald-300">
-            {toolDef(tool).label}: {toolDef(tool).points === 1 ? "click on the chart" : "click two points"} · Esc to cancel
+            {toolDef(tool).label}:{" "}
+            {toolDef(tool).points === 1 ? "click on the chart" : toolDef(tool).points === "free" ? "drag to draw" : `click ${toolDef(tool).points} points`} · Shift
+            snaps angle · Esc to cancel
           </span>
         )}
         {source === "yahoo" && <span className="ml-auto text-[11px] text-zinc-500">Refreshes every 15s</span>}
@@ -486,12 +545,20 @@ export default function PriceChart({
         onTool={setTool}
         magnet={magnet}
         onMagnet={setMagnet}
+        stayInDrawing={stayInDrawing}
+        onStayInDrawing={setStayInDrawing}
+        lockAll={lockAll}
+        onLockAll={setLockAll}
+        onUndo={undo}
+        onRedo={redo}
+        canUndo={history.past.length > 0}
+        canRedo={history.future.length > 0}
         hidden={drawingsHidden}
         onHidden={setDrawingsHidden}
         count={drawings.length}
         onClear={() => {
           if (window.confirm(`Remove all ${drawings.length} drawings on ${instrument.label}?`)) {
-            onDrawingsChange(drawings.filter((d) => d.locked));
+            changeDrawings(drawings.filter((d) => d.locked));
             setSelectedDrawing(null);
           }
         }}
@@ -510,11 +577,14 @@ export default function PriceChart({
           candles={snap.candles}
           interval={interval}
           drawings={drawings}
-          onChange={onDrawingsChange}
+          onChange={changeDrawings}
           tool={tool}
           onToolDone={() => setTool(null)}
+          stayInDrawing={stayInDrawing}
           magnet={magnet}
           hidden={drawingsHidden}
+          lockAll={lockAll}
+          onOpenSettings={setSettingsFor}
           selectedId={selectedDrawing}
           onSelect={setSelectedDrawing}
           onCreateAlert={(d) =>
@@ -570,7 +640,7 @@ export default function PriceChart({
               <button
                 onClick={() => {
                   const t = snap.candles[snap.candles.length - 1]?.time ?? Math.round(Date.now() / 1000);
-                  onDrawingsChange([...drawings, { id: drawingId(), type: "hline", points: [{ time: t, price: plusMenu.price }], color: "#3b82f6", width: 2 }]);
+                  changeDrawings([...drawings, { id: drawingId(), type: "hline", points: [{ time: t, price: plusMenu.price }], color: "#3b82f6", width: 2 }]);
                   setPlusMenu(null);
                 }}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-zinc-800"
@@ -628,6 +698,16 @@ export default function PriceChart({
       </div>
       </div>
 
+      {settingsFor && (
+        <DrawingSettings
+          drawing={settingsFor}
+          onClose={() => setSettingsFor(null)}
+          onSave={(d) => {
+            changeDrawings(drawings.map((x) => (x.id === d.id ? d : x)));
+            setSettingsFor(null);
+          }}
+        />
+      )}
       {dialogOpen && <IndicatorDialog onAdd={add} onClose={() => setDialogOpen(false)} />}
       {editing && (
         <IndicatorSettings

@@ -41,3 +41,15 @@ export const MagnetIcon = ({ className }: P) => (
 export const CursorIcon = ({ className }: P) => (
   <svg {...base} className={className}><path d="M5 3l14 7-6 2-2 6z" /></svg>
 );
+export const CopyIcon = ({ className }: P) => (
+  <svg {...base} className={className}><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
+);
+export const UndoIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M9 14L4 9l5-5" /><path d="M4 9h11a5 5 0 0 1 0 10h-3" /></svg>
+);
+export const RedoIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M15 14l5-5-5-5" /><path d="M20 9H9a5 5 0 0 0 0 10h3" /></svg>
+);
+export const PencilLockIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M4 20l4-1 10-10-3-3L5 16z" /><path d="M14 7l3 3" /></svg>
+);
