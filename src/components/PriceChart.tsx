@@ -10,6 +10,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  LineType,
   createChart,
   type IChartApi,
   type IPriceLine,
@@ -19,7 +20,8 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { INTERVALS, fetchCandles, formatPrice, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
-import { defOf, instanceTitle, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
+import { candleStep, defOf, instanceTitle, paramsOf, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
+import { CloudFill, VolumeProfile } from "@/lib/chartPrimitives";
 import type { Instrument } from "@/lib/markets";
 import { TIMEZONES, formatDateTime, localZoneName, tickFormatter } from "@/lib/chartTime";
 import { CHART_TYPES, heikinAshi, type ChartType } from "@/lib/chartTypes";
@@ -74,7 +76,14 @@ function loadPrefs(): Prefs {
   }
 }
 
-type Rendered = { series: Record<string, ISeriesApi<SeriesType>>; outputs: Record<string, number[]>; pane: number };
+type Rendered = {
+  series: Record<string, ISeriesApi<SeriesType>>;
+  outputs: Record<string, number[]>;
+  pane: number;
+  fill?: CloudFill;
+  profile?: VolumeProfile;
+  type?: IndicatorType;
+};
 
 export default function PriceChart({
   instrument,
@@ -183,18 +192,50 @@ export default function PriceChart({
       const r = rendered.current.get(inst.id);
       if (!r) continue;
       const def = defOf(inst.type);
-      r.outputs = d.length ? def.compute(d, inst.params) : {};
+      const params = paramsOf(inst);
+      r.outputs = d.length ? def.compute(d, params) : {};
+      // Outputs may run past the last candle (Ichimoku cloud): those are future bars.
+      const step = d.length > 1 ? candleStep(d) : 0;
+      const timeAt = (i: number) =>
+        (i < d.length ? d[i].time : d[d.length - 1].time + (i - d.length + 1) * step) as UTCTimestamp;
       for (const o of def.outputs) {
         const vals = r.outputs[o.key] ?? [];
         const color = inst.colors[o.key] ?? o.color;
-        const points = d.flatMap((c, i) => {
+        const last = step ? vals.length : Math.min(vals.length, d.length);
+        const points = [];
+        let started = false;
+        for (let i = 0; i < last; i++) {
           const v = vals[i];
-          if (!Number.isFinite(v)) return [];
-          if (o.kind === "histogram") return [{ time: t(c), value: v, color: v >= 0 ? `${UP}99` : `${DOWN}99` }];
-          return [{ time: t(c), value: v }];
-        });
+          if (!Number.isFinite(v)) {
+            if (o.gaps && started) points.push({ time: timeAt(i) });
+            continue;
+          }
+          started = true;
+          if (o.kind === "histogram") points.push({ time: timeAt(i), value: v, color: v >= 0 ? `${UP}99` : `${DOWN}99` });
+          else points.push({ time: timeAt(i), value: v });
+        }
         if (o.kind === "histogram" && color !== o.color) points.forEach((p) => ((p as { color?: string }).color = `${color}99`));
         r.series[o.key]?.setData(points);
+      }
+      if (r.fill && def.fill) {
+        const a = r.outputs[def.fill.a] ?? [];
+        const b = r.outputs[def.fill.b] ?? [];
+        const pts = [];
+        for (let i = 0; i < a.length && (step || i < d.length); i++) {
+          if (Number.isFinite(a[i]) && Number.isFinite(b[i])) pts.push({ time: timeAt(i), a: a[i], b: b[i] });
+        }
+        r.fill.setData(pts);
+      }
+      if (r.profile) {
+        r.series.__vp?.setData(d.map((c) => ({ time: t(c), value: c.close })));
+        r.profile.setData(d, {
+          rows: params.rows,
+          va: params.va,
+          width: params.width,
+          upColor: UP,
+          downColor: DOWN,
+          pocColor: "#f59e0b",
+        });
       }
     }
     const outputs: Record<string, Record<string, number[]>> = {};
@@ -286,7 +327,11 @@ export default function PriceChart({
     const c = chart.current;
     if (!c) return;
     current.current = indicators;
-    for (const r of rendered.current.values()) for (const s of Object.values(r.series)) c.removeSeries(s);
+    for (const r of rendered.current.values()) {
+      if (r.fill) r.series[r.type ? (defOf(r.type).fill?.a ?? "") : ""]?.detachPrimitive(r.fill);
+      if (r.profile) r.series.__vp?.detachPrimitive(r.profile);
+      for (const s of Object.values(r.series)) c.removeSeries(s);
+    }
     rendered.current.clear();
     for (let p = c.panes().length - 1; p >= 1; p--) c.removePane(p);
 
@@ -302,6 +347,7 @@ export default function PriceChart({
           priceLineVisible: false,
           lastValueVisible: pane > 0 && idx === def.outputs.length - 1,
           ...(def.range ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: def.range![0], maxValue: def.range![1] } }) } : {}),
+          ...(o.noScale ? { autoscaleInfoProvider: () => null } : {}),
         };
         const s =
           o.kind === "histogram"
@@ -311,8 +357,9 @@ export default function PriceChart({
                 {
                   ...common,
                   color,
-                  lineWidth: def.pane === "price" ? 2 : 1,
+                  lineWidth: def.pane === "price" && !o.thin ? 2 : 1,
                   lineStyle: o.dashed ? LineStyle.Dashed : LineStyle.Solid,
+                  lineType: o.step ? LineType.WithSteps : LineType.Simple,
                   crosshairMarkerVisible: false,
                 },
                 pane,
@@ -325,7 +372,24 @@ export default function PriceChart({
         }
         series[o.key] = s;
       });
-      rendered.current.set(inst.id, { series, outputs: {}, pane });
+      const r: Rendered = { series, outputs: {}, pane, type: inst.type };
+      if (def.fill && series[def.fill.a]) {
+        r.fill = new CloudFill(def.fill.up, def.fill.down);
+        r.fill.setVisible(inst.visible);
+        series[def.fill.a].attachPrimitive(r.fill);
+      }
+      if (def.profile) {
+        // An invisible helper series on the price scale carries the volume-profile drawing.
+        const helper = c.addSeries(
+          LineSeries,
+          { color: "rgba(0,0,0,0)", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, visible: inst.visible },
+          0,
+        );
+        series.__vp = helper;
+        r.profile = new VolumeProfile({ rows: 24, va: 70, width: 30, upColor: UP, downColor: DOWN, pocColor: "#f59e0b" });
+        helper.attachPrimitive(r.profile);
+      }
+      rendered.current.set(inst.id, r);
     }
     c.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 1 : 0.28));
     renderIndicators();
@@ -931,7 +995,7 @@ export default function PriceChart({
           }}
         />
       )}
-      {dialogOpen && <IndicatorDialog onAdd={add} onClose={() => setDialogOpen(false)} />}
+      {dialogOpen && <IndicatorDialog onAdd={add} onClose={() => setDialogOpen(false)} current={indicators} onApply={onIndicatorsChange} />}
       {editing && (
         <IndicatorSettings
           instance={editing}
