@@ -21,6 +21,14 @@ Requires Node.js 20 or newer.
   - Forex majors and crosses, XAU/USD, XAG/USD and DXY: Yahoo Finance's free chart data through `/api/yahoo/*`, refreshed every 10 to 15 seconds. Unofficial and may be delayed;
     fine for personal use, replace with a licensed provider before selling the platform.
   - No API keys needed for either.
+- **Indicators** (TradingView-style): EMA, SMA, WMA, Bollinger, RSI, MACD, Stochastic, ATR; searchable picker,
+  multiple instances, hide/show, settings (inputs + colours), collapsible legend.
+- **Drawing tools**: trend line, ray, extended line, horizontal line/ray, vertical line, rectangle, Fibonacci
+  retracement, long/short position (R:R), measure, text. Select, drag, edit points, colour/width, lock, delete
+  (Del key), magnet (snap to OHLC), hide/clear all. Saved per symbol. Hotkeys: Alt+T/H/V/F.
+- **Price alerts**: crossing / crossing up / crossing down at a price or on a drawn line (trend line alerts),
+  once or every time. Toast, sound and browser notification. Alert list in the sidebar. Alt+A creates one.
+  Alerts run while the app is open in the browser; server-side alerts (Telegram/email) come with the backend.
 - **Journal**: add, edit and delete trades with entry/exit, SL/TP, size, fees, strategy, timeframe,
   analysis, emotion, mistakes, rating, tags and a chart screenshot link. Stats: net P/L, win rate,
   profit factor, average win/loss, average R. Trades are saved in the browser and can be exported as JSON.

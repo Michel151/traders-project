@@ -23,3 +23,21 @@ export const FxIcon = ({ className }: P) => (
 export const SearchIcon = ({ className }: P) => (
   <svg {...base} className={className}><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></svg>
 );
+export const BellIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
+);
+export const LockIcon = ({ className }: P) => (
+  <svg {...base} className={className}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+);
+export const UnlockIcon = ({ className }: P) => (
+  <svg {...base} className={className}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.9-1" /></svg>
+);
+export const TrashIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
+);
+export const MagnetIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M6 3v8a6 6 0 0 0 12 0V3M6 7h4M14 7h4" /><path d="M10 3v8a2 2 0 0 0 4 0V3" /></svg>
+);
+export const CursorIcon = ({ className }: P) => (
+  <svg {...base} className={className}><path d="M5 3l14 7-6 2-2 6z" /></svg>
+);

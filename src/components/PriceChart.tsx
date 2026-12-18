@@ -10,6 +10,7 @@ import {
   LineStyle,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type MouseEventParams,
   type SeriesType,
@@ -18,9 +19,14 @@ import {
 import { INTERVALS, fetchCandles, formatPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { defOf, instanceTitle, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
 import type { Instrument } from "@/lib/markets";
+import { conditionText, type PriceAlert } from "@/lib/alerts";
+import { TOOLS, toolDef, type Drawing, type ToolType } from "@/lib/drawings";
+import type { AlertDraft } from "./AlertDialog";
+import DrawingLayer from "./DrawingLayer";
+import DrawingToolbar from "./DrawingToolbar";
 import IndicatorDialog from "./IndicatorDialog";
 import IndicatorSettings from "./IndicatorSettings";
-import { ChevronIcon, EyeIcon, EyeOffIcon, FxIcon, GearIcon, XIcon } from "./icons";
+import { BellIcon, ChevronIcon, EyeIcon, EyeOffIcon, FxIcon, GearIcon, XIcon } from "./icons";
 
 const UP = "#10b981";
 const DOWN = "#ef4444";
@@ -60,12 +66,20 @@ export default function PriceChart({
   onIntervalChange,
   indicators,
   onIndicatorsChange,
+  drawings,
+  onDrawingsChange,
+  alerts,
+  onNewAlert,
 }: {
   instrument: Instrument;
   interval: Interval;
   onIntervalChange: (i: Interval) => void;
   indicators: IndicatorInstance[];
   onIndicatorsChange: (s: IndicatorInstance[]) => void;
+  drawings: Drawing[];
+  onDrawingsChange: (d: Drawing[]) => void;
+  alerts: PriceAlert[]; // alerts for this symbol
+  onNewAlert: (d: AlertDraft) => void;
 }) {
   const { id: symbol, source } = instrument;
   const wrap = useRef<HTMLDivElement>(null);
@@ -92,6 +106,11 @@ export default function PriceChart({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<IndicatorInstance | null>(null);
   const [activeRow, setActiveRow] = useState<string | null>(null); // legend row showing its buttons
+  const [api, setApi] = useState<{ chart: IChartApi; series: ISeriesApi<"Candlestick"> } | null>(null);
+  const [tool, setTool] = useState<ToolType | null>(null);
+  const [magnet, setMagnet] = useState(false);
+  const [drawingsHidden, setDrawingsHidden] = useState(false);
+  const [selectedDrawing, setSelectedDrawing] = useState<string | null>(null);
 
   /** Pixel offset of each pane's top edge inside the chart box, for placing pane legends. */
   const measurePanes = useCallback(() => {
@@ -171,6 +190,7 @@ export default function PriceChart({
     };
     c.subscribeCrosshairMove(onMove);
     chart.current = c;
+    setApi({ chart: c, series: candleSeries.current });
     const store = rendered.current;
     const ro = new ResizeObserver(() => requestAnimationFrame(measurePanes));
     ro.observe(box.current);
@@ -179,6 +199,7 @@ export default function PriceChart({
       c.unsubscribeCrosshairMove(onMove);
       c.remove();
       chart.current = null;
+      setApi(null);
       store.clear();
     };
   }, [measurePanes]);
@@ -289,6 +310,52 @@ export default function PriceChart({
     };
   }, [symbol, source, interval, renderIndicators]);
 
+  // Draw active fixed-price alerts as dashed lines on the chart.
+  useEffect(() => {
+    const series = api?.series;
+    if (!series) return;
+    const lines: IPriceLine[] = alerts
+      .filter((a) => a.status === "active" && a.price !== undefined)
+      .map((a) =>
+        series.createPriceLine({
+          price: a.price!,
+          color: "#f59e0b",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `🔔 ${conditionText[a.condition]}`,
+        }),
+      );
+    return () => lines.forEach((l) => series.removePriceLine(l));
+  }, [api, alerts]);
+
+  const lastClose = snap.candles[snap.candles.length - 1]?.close;
+  const newPriceAlert = useCallback(
+    () => onNewAlert({ symbol, label: instrument.label, price: lastClose }),
+    [onNewAlert, symbol, instrument.label, lastClose],
+  );
+
+  // Hotkeys: Alt+T/H/V/F drawing tools, Alt+A alert.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (!e.altKey || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+      const k = e.key.toUpperCase();
+      if (k === "A") {
+        e.preventDefault();
+        newPriceAlert();
+        return;
+      }
+      const t = TOOLS.find((x) => x.hotkey === `Alt+${k}`);
+      if (t) {
+        e.preventDefault();
+        setTool(t.type);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [newPriceAlert]);
+
   // ---- indicator list actions ----
   const update = (inst: IndicatorInstance) => onIndicatorsChange(indicators.map((i) => (i.id === inst.id ? inst : i)));
   const remove = (id: string) => onIndicatorsChange(indicators.filter((i) => i.id !== id));
@@ -363,6 +430,18 @@ export default function PriceChart({
         >
           <FxIcon /> Indicators
         </button>
+        <button
+          onClick={newPriceAlert}
+          title="Create alert (Alt+A)"
+          className="flex items-center gap-1.5 rounded px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+        >
+          <BellIcon /> Alert
+        </button>
+        {tool && (
+          <span className="rounded bg-emerald-600/20 px-2 py-0.5 text-[11px] text-emerald-300">
+            {toolDef(tool).label}: {toolDef(tool).points === 1 ? "click on the chart" : "click two points"} · Esc to cancel
+          </span>
+        )}
         {source === "yahoo" && <span className="ml-auto text-[11px] text-zinc-500">Refreshes every 15s</span>}
         {source === "binance" && (
           <span className="ml-auto flex items-center gap-1 text-[11px] text-emerald-500">
@@ -372,8 +451,41 @@ export default function PriceChart({
         )}
       </div>
 
-      <div ref={wrap} className="relative min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1">
+      <DrawingToolbar
+        tool={tool}
+        onTool={setTool}
+        magnet={magnet}
+        onMagnet={setMagnet}
+        hidden={drawingsHidden}
+        onHidden={setDrawingsHidden}
+        count={drawings.length}
+        onClear={() => {
+          if (window.confirm(`Remove all ${drawings.length} drawings on ${instrument.label}?`)) {
+            onDrawingsChange(drawings.filter((d) => d.locked));
+            setSelectedDrawing(null);
+          }
+        }}
+      />
+      <div ref={wrap} className="relative min-h-0 flex-1" onPointerDown={() => !tool && setSelectedDrawing(null)}>
         <div ref={box} className="absolute inset-0" />
+        <DrawingLayer
+          chart={api?.chart ?? null}
+          series={api?.series ?? null}
+          candles={snap.candles}
+          interval={interval}
+          drawings={drawings}
+          onChange={onDrawingsChange}
+          tool={tool}
+          onToolDone={() => setTool(null)}
+          magnet={magnet}
+          hidden={drawingsHidden}
+          selectedId={selectedDrawing}
+          onSelect={setSelectedDrawing}
+          onCreateAlert={(d) =>
+            onNewAlert({ symbol, label: instrument.label, drawingId: d.id, drawingLabel: toolDef(d.type).label.toLowerCase() })
+          }
+        />
 
         {/* Main pane legend: symbol OHLC + overlay indicators (collapsible) */}
         <div className="pointer-events-none absolute left-2 top-1.5 z-10 space-y-0.5 font-mono text-xs tabular-nums">
@@ -418,6 +530,7 @@ export default function PriceChart({
         {error && !loading && (
           <div className="absolute inset-0 z-10 grid place-items-center text-sm text-red-400">Could not load data: {error}</div>
         )}
+      </div>
       </div>
 
       {dialogOpen && <IndicatorDialog onAdd={add} onClose={() => setDialogOpen(false)} />}
