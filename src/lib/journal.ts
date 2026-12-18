@@ -2,7 +2,7 @@
 // database once accounts exist, and broker imports (MT4/MT5, Binance, Bybit) will fill the trade fields
 // automatically while the trader adds the analysis fields.
 
-export type Market = "forex" | "crypto" | "stocks" | "indices" | "commodities";
+export type Market = "forex" | "crypto"; // forex includes metals such as XAUUSD
 export type Side = "long" | "short";
 export type TradeSource = "manual" | "mt4" | "mt5" | "binance" | "bybit";
 

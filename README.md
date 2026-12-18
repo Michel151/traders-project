@@ -1,6 +1,6 @@
 # TradeDesk
 
-A trading platform for personal use first, and later a software product for traders: live charts and
+A crypto and forex trading platform for personal use first, and later a software product for traders: live charts and
 prices, a trading journal that syncs with brokers, a screener, signals, news with impact analysis,
 fundamentals, and education.
 
@@ -18,8 +18,7 @@ Requires Node.js 20 or newer.
 
 - **Markets**: candlestick charts (1m to 1w) with volume and a watchlist grouped by market.
   - Crypto: live, streamed from Binance's public market-data API.
-  - Forex, gold/silver/oil, indices (S&P 500, Nasdaq, DAX, IDX…) and stocks (US and IDX): Yahoo Finance's
-    free chart data through `/api/yahoo/*`, refreshed every 10 to 15 seconds. Unofficial and may be delayed;
+  - Forex majors and crosses, XAU/USD, XAG/USD and DXY: Yahoo Finance's free chart data through `/api/yahoo/*`, refreshed every 10 to 15 seconds. Unofficial and may be delayed;
     fine for personal use, replace with a licensed provider before selling the platform.
   - No API keys needed for either.
 - **Journal**: add, edit and delete trades with entry/exit, SL/TP, size, fees, strategy, timeframe,
@@ -34,7 +33,7 @@ Requires Node.js 20 or newer.
 |---|---|---|
 | 1 | Live crypto charts and prices | Done (Binance public data) |
 | 1 | Manual trading journal | Done (browser storage) |
-| 2 | Forex, metals, indices and stock prices | Done (free Yahoo data); upgrade to a licensed feed later |
+| 2 | Forex and gold prices | Done (free Yahoo data); upgrade to a licensed feed later |
 | 2 | MT4/MT5 journal import | Done (free EA writes CSV, journal imports it) |
 | 3 | Accounts and database | Sign-in, journal stored in Postgres so it works across devices |
 | 3 | Automatic broker sync | EA sends trades directly to the server; Binance and Bybit via read-only API keys |

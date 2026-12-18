@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { newId, type Market, type Side, type Trade } from "@/lib/journal";
 
-const MARKETS: Market[] = ["forex", "crypto", "stocks", "indices", "commodities"];
+const MARKETS: Market[] = ["forex", "crypto"];
 const EMOTIONS = ["Calm", "Confident", "FOMO", "Fearful", "Greedy", "Revenge", "Bored"];
 
 const field = "w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm outline-none focus:border-emerald-600";

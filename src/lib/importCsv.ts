@@ -29,16 +29,15 @@ function parseCsv(text: string): string[][] {
 }
 
 const SOURCES: TradeSource[] = ["manual", "mt4", "mt5", "binance", "bybit"];
-const MARKETS: Market[] = ["forex", "crypto", "stocks", "indices", "commodities"];
+const MARKETS: Market[] = ["forex", "crypto"];
 const FIAT = ["USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "SGD", "HKD", "IDR", "ZAR", "MXN", "NOK", "SEK", "TRY", "CNH", "PLN"];
 
 export function guessMarket(symbol: string, source: TradeSource): Market {
   const s = symbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (/^X(AU|AG|PT|PD)/.test(s) || /(OIL|WTI|BRENT|NGAS)/.test(s)) return "commodities";
-  if (/(US30|US500|SPX|NAS|NDX|DJ|GER|DAX|UK100|JP225|NIKKEI|HK50|AUS200)/.test(s)) return "indices";
   if (FIAT.includes(s.slice(0, 3)) && FIAT.includes(s.slice(3, 6))) return "forex";
-  if (/(USDT|USDC|BUSD|BTC|ETH)$/.test(s) || source === "binance" || source === "bybit") return "crypto";
-  return source === "mt4" || source === "mt5" ? "forex" : "stocks";
+  if (/^X(AU|AG|PT|PD)/.test(s)) return "forex"; // metals traded as forex pairs
+  if (/(USDT|USDC|BUSD|FDUSD|BTC|ETH)$/.test(s) || source === "binance" || source === "bybit") return "crypto";
+  return "forex";
 }
 
 export type ImportResult = { trades: Trade[]; skipped: number; errors: string[] };
