@@ -18,15 +18,18 @@ function nowLocal() {
 const num = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : Number(v));
 const str = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : String(v));
 
-export default function TradeForm({ initial, onSave, onCancel, defaultMarket = "forex" }: {
+export default function TradeForm({ initial, draft, onSave, onCancel, defaultMarket = "forex" }: {
   initial?: Trade;
+  /** Prefilled values for a new trade (e.g. from the position size calculator). */
+  draft?: Partial<Trade>;
   defaultMarket?: Market;
   onSave: (t: Trade) => void;
   onCancel: () => void;
 }) {
-  const [side, setSide] = useState<Side>(initial?.side ?? "long");
-  const [market, setMarket] = useState<Market>(initial?.market ?? defaultMarket);
-  const [symbol, setSymbol] = useState(initial?.symbol ?? "");
+  const base: Partial<Trade> | undefined = initial ?? draft;
+  const [side, setSide] = useState<Side>(base?.side ?? "long");
+  const [market, setMarket] = useState<Market>(base?.market ?? defaultMarket);
+  const [symbol, setSymbol] = useState(base?.symbol ?? "");
   const [symbolError, setSymbolError] = useState(false);
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -39,6 +42,7 @@ export default function TradeForm({ initial, onSave, onCancel, defaultMarket = "
     const opened = str(f.get("openedAt"));
     const closed = str(f.get("closedAt"));
     onSave({
+      ...initial, // keep fields this form doesn't show (screenshots, checklist, account, ...)
       id: initial?.id ?? newId(),
       source: initial?.source ?? "manual",
       externalId: initial?.externalId,
@@ -62,6 +66,7 @@ export default function TradeForm({ initial, onSave, onCancel, defaultMarket = "
       rating: num(f.get("rating")),
       tags: String(f.get("tags") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
       screenshotUrl: str(f.get("screenshotUrl")),
+      riskAmount: initial?.riskAmount ?? draft?.riskAmount,
     });
   }
 
@@ -125,80 +130,80 @@ export default function TradeForm({ initial, onSave, onCancel, defaultMarket = "
         </div>
         <div>
           <label className={label}>Quantity (lots / units)</label>
-          <input name="quantity" type="number" step="any" required defaultValue={initial?.quantity} className={field} />
+          <input name="quantity" type="number" step="any" required defaultValue={base?.quantity} className={field} />
         </div>
         <div>
           <label className={label}>Entry price</label>
-          <input name="entryPrice" type="number" step="any" required defaultValue={initial?.entryPrice} className={field} />
+          <input name="entryPrice" type="number" step="any" required defaultValue={base?.entryPrice} className={field} />
         </div>
         <div>
           <label className={label}>Exit price (empty if open)</label>
-          <input name="exitPrice" type="number" step="any" defaultValue={initial?.exitPrice} className={field} />
+          <input name="exitPrice" type="number" step="any" defaultValue={base?.exitPrice} className={field} />
         </div>
         <div>
           <label className={label}>Stop loss</label>
-          <input name="stopLoss" type="number" step="any" defaultValue={initial?.stopLoss} className={field} />
+          <input name="stopLoss" type="number" step="any" defaultValue={base?.stopLoss} className={field} />
         </div>
         <div>
           <label className={label}>Take profit</label>
-          <input name="takeProfit" type="number" step="any" defaultValue={initial?.takeProfit} className={field} />
+          <input name="takeProfit" type="number" step="any" defaultValue={base?.takeProfit} className={field} />
         </div>
         <div>
           <label className={label}>Opened</label>
-          <input name="openedAt" type="datetime-local" defaultValue={toLocal(initial?.openedAt) || nowLocal()} className={field} />
+          <input name="openedAt" type="datetime-local" defaultValue={toLocal(base?.openedAt) || nowLocal()} className={field} />
         </div>
         <div>
           <label className={label}>Closed</label>
-          <input name="closedAt" type="datetime-local" defaultValue={toLocal(initial?.closedAt)} className={field} />
+          <input name="closedAt" type="datetime-local" defaultValue={toLocal(base?.closedAt)} className={field} />
         </div>
         <div>
           <label className={label}>Fees / commission</label>
-          <input name="fees" type="number" step="any" defaultValue={initial?.fees} className={field} />
+          <input name="fees" type="number" step="any" defaultValue={base?.fees} className={field} />
         </div>
         <div>
           <label className={label}>Realised P/L (optional override)</label>
-          <input name="pnl" type="number" step="any" defaultValue={initial?.pnl} placeholder="From broker" className={field} />
+          <input name="pnl" type="number" step="any" defaultValue={base?.pnl} placeholder="From broker" className={field} />
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <div>
           <label className={label}>Strategy / setup</label>
-          <input name="strategy" defaultValue={initial?.strategy} placeholder="Breakout, SMC, S/R…" className={field} />
+          <input name="strategy" defaultValue={base?.strategy} placeholder="Breakout, SMC, S/R…" className={field} />
         </div>
         <div>
           <label className={label}>Timeframe</label>
-          <input name="timeframe" defaultValue={initial?.timeframe} placeholder="H1" className={field} />
+          <input name="timeframe" defaultValue={base?.timeframe} placeholder="H1" className={field} />
         </div>
         <div>
           <label className={label}>Emotion</label>
-          <select name="emotion" defaultValue={initial?.emotion ?? ""} className={field}>
+          <select name="emotion" defaultValue={base?.emotion ?? ""} className={field}>
             <option value="">-</option>
             {EMOTIONS.map((e) => <option key={e}>{e}</option>)}
           </select>
         </div>
         <div>
           <label className={label}>Execution rating (1-5)</label>
-          <input name="rating" type="number" min={1} max={5} defaultValue={initial?.rating} className={field} />
+          <input name="rating" type="number" min={1} max={5} defaultValue={base?.rating} className={field} />
         </div>
       </div>
 
       <div>
         <label className={label}>Analysis (why you took it, confluences, news)</label>
-        <textarea name="analysis" rows={3} defaultValue={initial?.analysis} className={field} />
+        <textarea name="analysis" rows={3} defaultValue={base?.analysis} className={field} />
       </div>
       <div className="grid gap-3 md:grid-cols-3">
         <div className="md:col-span-1">
           <label className={label}>Mistakes / lessons</label>
-          <input name="mistakes" defaultValue={initial?.mistakes} className={field} />
+          <input name="mistakes" defaultValue={base?.mistakes} className={field} />
         </div>
         <div>
           <label className={label}>Tags (comma separated)</label>
-          <input name="tags" defaultValue={initial?.tags.join(", ")} placeholder="london, a+ setup" className={field} />
+          <input name="tags" defaultValue={base?.tags?.join(", ")} placeholder="london, a+ setup" className={field} />
         </div>
         <div>
           <label className={label}>Chart screenshot URL</label>
-          <input name="screenshotUrl" type="url" defaultValue={initial?.screenshotUrl} placeholder="https://www.tradingview.com/x/…" className={field} />
+          <input name="screenshotUrl" type="url" defaultValue={base?.screenshotUrl} placeholder="https://www.tradingview.com/x/…" className={field} />
         </div>
       </div>
 

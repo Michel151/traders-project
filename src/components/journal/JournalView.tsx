@@ -5,6 +5,23 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import TradeForm from "@/components/TradeForm";
 import ConnectionsDialog from "@/components/journal/ConnectionsDialog";
+import AccountDialog from "@/components/journal/AccountDialog";
+import NotebookTab from "@/components/journal/NotebookTab";
+import PlaybooksTab from "@/components/journal/PlaybooksTab";
+import RiskCalculator from "@/components/journal/RiskCalculator";
+import {
+  EMPTY_ACCOUNTS,
+  capital,
+  loadAccounts,
+  loadNotebook,
+  loadPlaybooks,
+  saveAccounts,
+  saveNotebook,
+  savePlaybooks,
+  type Accounts,
+  type DayNote,
+  type Playbook,
+} from "@/lib/journalExtras";
 import EquityChart from "@/components/journal/EquityChart";
 import GroupTable from "@/components/journal/GroupTable";
 import PnlCalendar from "@/components/journal/PnlCalendar";
@@ -40,7 +57,7 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
   );
 }
 
-type Tab = "dashboard" | "trades" | "reports";
+type Tab = "dashboard" | "trades" | "reports" | "playbooks" | "notebook";
 type Book = "all" | Market;
 const BOOK_KEY = "tradedesk.journal.book";
 const BOOKS: { id: Book; label: string }[] = [
@@ -67,6 +84,24 @@ export default function JournalView() {
   const [notice, setNotice] = useState<{ text: string; errors: string[]; kind?: "error" } | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [showConnections, setShowConnections] = useState(false);
+  const [accounts, setAccountsState] = useState<Accounts>(EMPTY_ACCOUNTS);
+  const [playbooks, setPlaybooksState] = useState<Playbook[]>([]);
+  const [notebook, setNotebookState] = useState<Record<string, DayNote>>({});
+  const [showAccount, setShowAccount] = useState(false);
+  const [showCalc, setShowCalc] = useState(false);
+  const [draft, setDraft] = useState<Partial<Trade> | undefined>(undefined);
+  const setAccounts = (a: Accounts) => {
+    setAccountsState(a);
+    saveAccounts(a);
+  };
+  const setPlaybooks = (p: Playbook[]) => {
+    setPlaybooksState(p);
+    savePlaybooks(p);
+  };
+  const setNotebook = (n: Record<string, DayNote>) => {
+    setNotebookState(n);
+    saveNotebook(n);
+  };
   const [syncing, setSyncing] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -118,6 +153,9 @@ export default function JournalView() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only available after mount
     if (savedBook === "forex" || savedBook === "crypto") setBookState(savedBook);
     setConnections(list);
+    setAccountsState(loadAccounts());
+    setPlaybooksState(loadPlaybooks());
+    setNotebookState(loadNotebook());
     (async () => {
       for (const c of list) if (!c.lastSync || Date.now() - c.lastSync > AUTO_SYNC_MS) await sync(c, true);
     })();
@@ -128,8 +166,11 @@ export default function JournalView() {
   const options = useMemo(() => filterOptions(inBook), [inBook]);
   const byMarket = useMemo(() => groupStats(applyFilter(trades, { ...filter, symbol: "", setup: "", tag: "", source: "" }), "market"), [trades, filter]);
   const netPips = useMemo(() => filtered.reduce((a, t) => a + (tradePips(t) ?? 0), 0), [filtered]);
+  const cap = capital(accounts, book);
   const showPips = book !== "crypto" && filtered.some((t) => t.market === "forex");
   const s = useMemo(() => summary(filtered), [filtered]);
+  // Balance figures always use the whole book, not the current filter.
+  const bookStats = useMemo(() => summary(inBook), [inBook]);
   const curve = useMemo(() => equityCurve(filtered), [filtered]);
   const daily = useMemo(() => dailyPnl(filtered), [filtered]);
   const counts = useMemo(() => dailyCount(filtered), [filtered]);
@@ -219,7 +260,13 @@ export default function JournalView() {
           >
             Export
           </button>
-          <button onClick={() => setAdding(true)} className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium hover:bg-emerald-500">
+          <button onClick={() => setShowCalc(true)} className="rounded border border-zinc-700 px-3 py-1.5 text-sm hover:bg-zinc-900" title="Lot size and risk calculator">
+            Position size
+          </button>
+          <button onClick={() => setShowAccount(true)} className="rounded border border-zinc-700 px-3 py-1.5 text-sm hover:bg-zinc-900" title="Starting balance, deposits and withdrawals">
+            Balance
+          </button>
+          <button onClick={() => { setDraft(undefined); setAdding(true); }} className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium hover:bg-emerald-500">
             + New trade
           </button>
         </div>
@@ -246,10 +293,13 @@ export default function JournalView() {
 
       {adding && (
         <TradeForm
+          key={draft ? JSON.stringify(draft) : "new"}
+          draft={draft}
           defaultMarket={book === "crypto" ? "crypto" : "forex"}
           onSave={(t) => {
             update((prev) => [...prev, t]);
             setAdding(false);
+            setDraft(undefined);
             router.push(`/journal/${t.id}`);
           }}
           onCancel={() => setAdding(false)}
@@ -281,7 +331,7 @@ export default function JournalView() {
 
       {/* Tabs + filters */}
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 pb-2">
-        {(["dashboard", "trades", "reports"] as Tab[]).map((t) => (
+        {(["dashboard", "trades", "reports", "playbooks", "notebook"] as Tab[]).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -290,7 +340,7 @@ export default function JournalView() {
             {t}
           </button>
         ))}
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+        <div className={`ml-auto flex-wrap items-center gap-1.5 ${tab === "notebook" ? "hidden" : "flex"}`}>
           <select aria-label="Date range" value={filter.range} onChange={(e) => setF({ range: e.target.value as JournalFilter["range"] })} className={sel}>
             <option value="all">All time</option>
             <option value="7d">Last 7 days</option>
@@ -406,6 +456,36 @@ export default function JournalView() {
                 </button>
               ))}
             </div>
+          )}
+          {cap > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm">
+              <span>
+                <span className="text-zinc-500">Balance </span>
+                <span className="font-mono">{money(cap + bookStats.netPnl)}</span>
+              </span>
+              <span>
+                <span className="text-zinc-500">Return </span>
+                <span className={`font-mono ${bookStats.netPnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                  {bookStats.netPnl >= 0 ? "+" : ""}
+                  {((bookStats.netPnl / cap) * 100).toFixed(2)}%
+                </span>
+              </span>
+              <span>
+                <span className="text-zinc-500">Max drawdown </span>
+                <span className="font-mono text-red-400">-{((bookStats.maxDrawdown / cap) * 100).toFixed(2)}%</span>
+              </span>
+              <span>
+                <span className="text-zinc-500">Capital in </span>
+                <span className="font-mono">{money(cap)}</span>
+              </span>
+              <button onClick={() => setShowAccount(true)} className="ml-auto text-xs text-zinc-500 hover:text-zinc-200">
+                Edit balance
+              </button>
+            </div>
+          ) : (
+            <button onClick={() => setShowAccount(true)} className="w-full rounded-lg border border-dashed border-zinc-800 px-4 py-2 text-left text-sm text-zinc-500 hover:border-emerald-700 hover:text-zinc-300">
+              + Set your starting balance to see balance, % return and % drawdown
+            </button>
           )}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-8">
             <Stat
@@ -590,6 +670,36 @@ export default function JournalView() {
             your mistakes cost.
           </p>
         </section>
+      )}
+
+      {trades.length > 0 && tab === "playbooks" && (
+        <PlaybooksTab
+          playbooks={playbooks}
+          onChange={setPlaybooks}
+          trades={filtered}
+          onOpenSetup={(name) => {
+            setFilter({ ...EMPTY_FILTER, setup: name });
+            setTab("trades");
+          }}
+        />
+      )}
+
+      {trades.length > 0 && tab === "notebook" && <NotebookTab notes={notebook} onChange={setNotebook} trades={inBook} />}
+
+      {showAccount && <AccountDialog accounts={accounts} onChange={setAccounts} onClose={() => setShowAccount(false)} />}
+      {showCalc && (
+        <RiskCalculator
+          balance={cap > 0 ? cap + bookStats.netPnl : 0}
+          defaultRiskPct={accounts[book === "crypto" ? "crypto" : "forex"].riskPct ?? 1}
+          defaultMarket={book === "crypto" ? "crypto" : "forex"}
+          onClose={() => setShowCalc(false)}
+          onCreateTrade={(d) => {
+            setShowCalc(false);
+            setDraft(d);
+            setAdding(true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
       )}
 
       {showConnections && (

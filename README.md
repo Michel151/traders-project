@@ -52,6 +52,16 @@ Requires Node.js 20 or newer.
 - **Trade review page** (`/journal/<id>`): candle chart of the trade with entry/exit markers and entry, exit,
   SL and TP lines; setup, timeframe, SL/TP for R, followed-plan, execution stars, emotion and mistake tags,
   tags, analysis and lessons, screenshots (paste with Ctrl+V, drop or upload; stored in IndexedDB).
+- **Position size calculator** (Journal > Position size): lots (standard/mini/micro) for forex and gold,
+  coins for crypto, from balance, risk % or $, entry, stop and target. Pip value converts non-USD quotes
+  (e.g. GBPJPY) with a live rate. "Log this trade in the journal" opens a new trade with the planned risk,
+  which is then used for R.
+- **Account balance** (Journal > Balance): starting balance, start date, default risk % and deposits /
+  withdrawals per book. The dashboard shows balance, % return and % max drawdown.
+- **Playbooks** tab: setups with rule checklists (templates included). Tick the rules on each trade's
+  page; each playbook shows net P/L, win rate and "all rules met" vs "rules broken" results.
+- **Notebook** tab: daily pre-session plan (bias, levels, news, mood, sleep, focus), after-session review,
+  and that day's trades and P/L.
 - **Auto-sync** (Journal > Connect exchange): Binance USDⓈ-M Futures (last 90 days, fills rebuilt into
   positions) and Bybit USDT/USDC perpetuals (closed P/L, last 2 years) with **read-only** API keys.
   Keys stay in the browser and go only through this app's `/api/sync` route to the exchange. Syncs on open

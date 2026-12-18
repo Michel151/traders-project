@@ -36,6 +36,8 @@ export type Trade = {
   lessons?: string;
   screenshots?: string[]; // image ids in IndexedDB (see screenshots.ts)
   followedPlan?: boolean;
+  checklist?: string[]; // playbook rules that were met when taking the trade
+  riskAmount?: number; // planned risk in account currency (from the risk calculator)
 };
 
 export const EMOTIONS = ["Calm", "Confident", "Patient", "FOMO", "Fearful", "Greedy", "Revenge", "Bored", "Tired"];
@@ -84,6 +86,11 @@ export function tradePnl(t: Trade): number | undefined {
 
 /** R multiple: result divided by the planned risk (distance to stop loss). */
 export function tradeR(t: Trade): number | undefined {
+  // planned risk in money (from the position size calculator) gives an exact R
+  if (t.riskAmount && t.riskAmount > 0) {
+    const p = tradePnl(t);
+    if (p !== undefined) return p / t.riskAmount;
+  }
   if (t.exitPrice === undefined || t.stopLoss === undefined) return undefined;
   const risk = Math.abs(t.entryPrice - t.stopLoss);
   if (!risk) return undefined;

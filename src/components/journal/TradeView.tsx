@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import TradeChart from "@/components/journal/TradeChart";
 import Screenshots from "@/components/journal/Screenshots";
 import TradeForm from "@/components/TradeForm";
 import { EMOTIONS, MISTAKES, fmtHold, holdMinutes, tradePips, tradePnl, tradeR, type Trade } from "@/lib/journal";
 import { useJournal } from "@/lib/useJournal";
+import { loadPlaybooks, type Playbook } from "@/lib/journalExtras";
 
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const field = "w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm outline-none focus:border-emerald-600";
@@ -45,7 +46,12 @@ export default function TradeView() {
   const sorted = useMemo(() => [...trades].sort((a, b) => b.openedAt.localeCompare(a.openedAt)), [trades]);
   const idx = sorted.findIndex((t) => t.id === id);
   const t = sorted[idx];
-  const setups = useMemo(() => [...new Set(trades.map((x) => x.strategy).filter(Boolean))] as string[], [trades]);
+  const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read saved playbooks once on mount
+    setPlaybooks(loadPlaybooks());
+  }, []);
+  const setups = useMemo(() => [...new Set([...playbooks.map((p) => p.name), ...trades.map((x) => x.strategy)].filter(Boolean))] as string[], [trades, playbooks]);
   // the chart only needs to reload when prices / times change, not when notes change
   const chartKey = t ? [t.symbol, t.side, t.entryPrice, t.exitPrice, t.stopLoss, t.takeProfit, t.openedAt, t.closedAt].join("|") : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on chartKey on purpose
@@ -116,13 +122,14 @@ export default function TradeView() {
         />
       )}
 
-      <div className="grid grid-cols-3 gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3 md:grid-cols-9">
+      <div className="grid grid-cols-3 gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3 md:grid-cols-10">
         <Info label="Entry" value={t.entryPrice} />
         <Info label="Exit" value={t.exitPrice ?? "-"} />
         <Info label="Quantity" value={t.quantity} />
         <Info label="Stop loss" value={t.stopLoss ?? "-"} />
         <Info label="Take profit" value={t.takeProfit ?? "-"} />
         <Info label="Fees" value={t.fees !== undefined ? money(t.fees) : "-"} />
+        {t.riskAmount ? <Info label="Planned risk" value={money(t.riskAmount)} /> : null}
         <Info label="Held" value={fmtHold(holdMinutes(t))} />
         <Info label="Opened" value={new Date(t.openedAt).toLocaleString()} />
         <Info label="Closed" value={t.closedAt ? new Date(t.closedAt).toLocaleString() : "-"} />
@@ -202,6 +209,35 @@ export default function TradeView() {
                 </button>
               ))}
             </div>
+            {(() => {
+              const pb = playbooks.find((p) => p.name.toLowerCase() === (t.strategy ?? "").toLowerCase());
+              if (!pb) {
+                return playbooks.length > 0 ? (
+                  <p className="text-xs text-zinc-500">Pick a playbook as the setup to tick its rules here.</p>
+                ) : null;
+              }
+              const done = pb.rules.filter((rule) => t.checklist?.includes(rule)).length;
+              return (
+                <div className="rounded border border-zinc-800 p-2" data-testid="playbook-checklist">
+                  <div className="mb-1 flex items-center justify-between text-xs">
+                    <span className="font-medium text-zinc-300">{pb.name} rules</span>
+                    <span className={done === pb.rules.length ? "text-emerald-400" : "text-amber-400"}>
+                      {done}/{pb.rules.length} rules met
+                    </span>
+                  </div>
+                  <ul className="space-y-1">
+                    {pb.rules.map((rule) => (
+                      <li key={rule}>
+                        <label className="flex cursor-pointer items-start gap-2 text-sm text-zinc-300">
+                          <input type="checkbox" className="mt-1 accent-emerald-500" checked={!!t.checklist?.includes(rule)} onChange={() => patch({ checklist: toggle(t.checklist, rule) })} />
+                          {rule}
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
           </section>
 
           <section className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
