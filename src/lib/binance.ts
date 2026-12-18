@@ -98,3 +98,9 @@ export function formatPrice(n: number): string {
   const digits = n >= 1000 ? 2 : n >= 1 ? 4 : 6;
   return n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
+
+/** Round a price to the precision shown in the UI (2 decimals above 1000, 4 above 1, else 6). */
+export function roundPrice(n: number): number {
+  const digits = Math.abs(n) >= 1000 ? 2 : Math.abs(n) >= 1 ? 4 : 6;
+  return Number(n.toFixed(digits));
+}

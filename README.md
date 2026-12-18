@@ -27,7 +27,8 @@ Requires Node.js 20 or newer.
   retracement, long/short position (R:R), measure, text. Select, drag, edit points, colour/width, lock, delete
   (Del key), magnet (snap to OHLC), hide/clear all. Saved per symbol. Hotkeys: Alt+T/H/V/F.
 - **Price alerts**: crossing / crossing up / crossing down at a price or on a drawn line (trend line alerts),
-  once or every time. Toast, sound and browser notification. Alert list in the sidebar. Alt+A creates one.
+  once or every time. "+" button on the price scale (TradingView style) for one-click alerts or horizontal
+  lines; alert lines can be dragged to a new price or cancelled with ×. Toast, sound and browser notification. Alert list in the sidebar. Alt+A creates one.
   Alerts run while the app is open in the browser; server-side alerts (Telegram/email) come with the backend.
 - **Journal**: add, edit and delete trades with entry/exit, SL/TP, size, fees, strategy, timeframe,
   analysis, emotion, mistakes, rating, tags and a chart screenshot link. Stats: net P/L, win rate,

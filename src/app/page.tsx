@@ -96,6 +96,7 @@ export default function MarketsPage() {
             onDrawingsChange={setSymbolDrawings}
             alerts={alerts.filter((a) => a.symbol === instrument.id)}
             onNewAlert={setAlertDraft}
+            onAlertsChange={setAlerts}
           />
         )}
       </section>

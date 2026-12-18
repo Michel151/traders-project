@@ -19,6 +19,7 @@ import {
   type Point,
   type ToolType,
 } from "@/lib/drawings";
+import { conditionText, type PriceAlert } from "@/lib/alerts";
 import { BellIcon, LockIcon, TrashIcon, UnlockIcon } from "./icons";
 
 type Px = { x: number; y: number };
@@ -48,6 +49,9 @@ export default function DrawingLayer({
   selectedId,
   onSelect,
   onCreateAlert,
+  alertLines,
+  onAlertMove,
+  onAlertRemove,
 }: {
   chart: IChartApi | null;
   series: ISeriesApi<"Candlestick"> | null;
@@ -62,7 +66,11 @@ export default function DrawingLayer({
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onCreateAlert: (d: Drawing) => void;
+  alertLines: PriceAlert[]; // active fixed-price alerts for this symbol
+  onAlertMove: (id: string, price: number) => void;
+  onAlertRemove: (id: string) => void;
 }) {
+  const [alertDrag, setAlertDrag] = useState<{ id: string; price: number } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [, setVersion] = useState(0);
@@ -426,6 +434,59 @@ export default function DrawingLayer({
     );
   };
 
+  // ---- alert lines: dashed amber line + label; drag to change the price, × to cancel ----
+  function startAlertDrag(e: React.PointerEvent, a: PriceAlert) {
+    e.stopPropagation();
+    e.preventDefault();
+    if (tool) return;
+    let latest = a.price!;
+    const onMove = (ev: PointerEvent) => {
+      const y = local(ev).y;
+      const p = series?.coordinateToPrice(y);
+      if (p == null) return;
+      latest = p;
+      setAlertDrag({ id: a.id, price: p });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setAlertDrag(null);
+      if (latest !== a.price) onAlertMove(a.id, Number(latest.toFixed(Math.abs(latest) >= 1000 ? 2 : Math.abs(latest) >= 1 ? 4 : 6)));
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  const renderAlert = (a: PriceAlert) => {
+    const price = alertDrag?.id === a.id ? alertDrag.price : a.price!;
+    const y = series.priceToCoordinate(price);
+    if (y === null) return null;
+    const label = `${conditionText[a.condition]} ${fmt(price)}`;
+    const w = 34 + label.length * 6.4;
+    const ev = { pointerEvents: tool ? "none" : "auto" } as React.CSSProperties;
+    return (
+      <g key={`alert-${a.id}`}>
+        <line x1={0} y1={y} x2={W} y2={y} stroke="#f59e0b" strokeWidth={1} strokeDasharray="6 4" />
+        <line x1={0} y1={y} x2={W} y2={y} stroke="transparent" strokeWidth={10} style={{ ...ev, cursor: "ns-resize" }} onPointerDown={(e) => startAlertDrag(e, a)} />
+        <g transform={`translate(${W - w - 70}, ${y - 10})`}>
+          <rect width={w} height={20} rx={3} fill="#f59e0b" style={{ ...ev, cursor: "ns-resize" }} onPointerDown={(e) => startAlertDrag(e, a)} />
+          <text x={8} y={14} fontSize={11} fill="#18181b" style={{ pointerEvents: "none" }}>{`🔔 ${label}`}</text>
+          <g
+            transform={`translate(${w + 2}, 0)`}
+            style={{ ...ev, cursor: "pointer" }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onAlertRemove(a.id);
+            }}
+          >
+            <rect width={20} height={20} rx={3} fill="#27272a" stroke="#f59e0b" />
+            <path d="M6 6l8 8M14 6l-8 8" stroke="#f59e0b" strokeWidth={1.6} />
+          </g>
+        </g>
+      </g>
+    );
+  };
+
   const selected = drawings.find((d) => d.id === selectedId);
   const update = (d: Drawing) => onChange(drawings.map((x) => (x.id === d.id ? d : x)));
 
@@ -443,6 +504,7 @@ export default function DrawingLayer({
       >
         {/* eslint-disable-next-line react-hooks/refs -- refs are only read inside pointer handlers */}
         {all.map(render)}
+        {!hidden && alertLines.map(renderAlert)}
       </svg>
 
       {/* Floating toolbar for the selected drawing */}

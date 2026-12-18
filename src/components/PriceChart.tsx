@@ -16,10 +16,11 @@ import {
   type SeriesType,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { INTERVALS, fetchCandles, formatPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
+import { INTERVALS, fetchCandles, formatPrice, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { defOf, instanceTitle, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
 import type { Instrument } from "@/lib/markets";
-import { conditionText, type PriceAlert } from "@/lib/alerts";
+import { alertId, type PriceAlert } from "@/lib/alerts";
+import { drawingId } from "@/lib/drawings";
 import { TOOLS, toolDef, type Drawing, type ToolType } from "@/lib/drawings";
 import type { AlertDraft } from "./AlertDialog";
 import DrawingLayer from "./DrawingLayer";
@@ -70,6 +71,7 @@ export default function PriceChart({
   onDrawingsChange,
   alerts,
   onNewAlert,
+  onAlertsChange,
 }: {
   instrument: Instrument;
   interval: Interval;
@@ -80,6 +82,7 @@ export default function PriceChart({
   onDrawingsChange: (d: Drawing[]) => void;
   alerts: PriceAlert[]; // alerts for this symbol
   onNewAlert: (d: AlertDraft) => void;
+  onAlertsChange: (fn: (all: PriceAlert[]) => PriceAlert[]) => void;
 }) {
   const { id: symbol, source } = instrument;
   const wrap = useRef<HTMLDivElement>(null);
@@ -111,6 +114,9 @@ export default function PriceChart({
   const [magnet, setMagnet] = useState(false);
   const [drawingsHidden, setDrawingsHidden] = useState(false);
   const [selectedDrawing, setSelectedDrawing] = useState<string | null>(null);
+  // "+" button on the price scale (TradingView style): follows the mouse in the main pane.
+  const [plus, setPlus] = useState<{ y: number; x: number; price: number } | null>(null);
+  const [plusMenu, setPlusMenu] = useState<{ y: number; x: number; price: number } | null>(null);
 
   /** Pixel offset of each pane's top edge inside the chart box, for placing pane legends. */
   const measurePanes = useCallback(() => {
@@ -320,10 +326,8 @@ export default function PriceChart({
         series.createPriceLine({
           price: a.price!,
           color: "#f59e0b",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
+          lineVisible: false, // the draggable line itself is drawn by DrawingLayer
           axisLabelVisible: true,
-          title: `🔔 ${conditionText[a.condition]}`,
         }),
       );
     return () => lines.forEach((l) => series.removePriceLine(l));
@@ -355,6 +359,31 @@ export default function PriceChart({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [newPriceAlert]);
+
+  function onWrapMove(e: React.MouseEvent) {
+    if (!api || plusMenu) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const y = e.clientY - r.top;
+    const { width, height } = api.chart.paneSize(0);
+    const price = api.series.coordinateToPrice(y);
+    if (y < 0 || y > height || price === null || e.clientX - r.left > width + 70) return setPlus(null);
+    setPlus({ y, x: width, price: roundPrice(price) });
+  }
+
+  function quickAlert(price: number) {
+    if (typeof Notification !== "undefined" && Notification.permission === "default") Notification.requestPermission();
+    const a: PriceAlert = {
+      id: alertId(),
+      symbol,
+      label: instrument.label,
+      condition: "crossing",
+      price,
+      repeat: false,
+      status: "active",
+      createdAt: Date.now(),
+    };
+    onAlertsChange((all) => [...all, a]);
+  }
 
   // ---- indicator list actions ----
   const update = (inst: IndicatorInstance) => onIndicatorsChange(indicators.map((i) => (i.id === inst.id ? inst : i)));
@@ -467,7 +496,13 @@ export default function PriceChart({
           }
         }}
       />
-      <div ref={wrap} className="relative min-h-0 flex-1" onPointerDown={() => !tool && setSelectedDrawing(null)}>
+      <div
+        ref={wrap}
+        className="relative min-h-0 flex-1"
+        onPointerDown={() => !tool && setSelectedDrawing(null)}
+        onMouseMove={onWrapMove}
+        onMouseLeave={() => setPlus(null)}
+      >
         <div ref={box} className="absolute inset-0" />
         <DrawingLayer
           chart={api?.chart ?? null}
@@ -485,7 +520,67 @@ export default function PriceChart({
           onCreateAlert={(d) =>
             onNewAlert({ symbol, label: instrument.label, drawingId: d.id, drawingLabel: toolDef(d.type).label.toLowerCase() })
           }
+          alertLines={alerts.filter((a) => a.status === "active" && a.price !== undefined)}
+          onAlertMove={(id, price) => onAlertsChange((all) => all.map((a) => (a.id === id ? { ...a, price } : a)))}
+          onAlertRemove={(id) => onAlertsChange((all) => all.filter((a) => a.id !== id))}
         />
+
+        {/* "+" on the price scale */}
+        {plus && !plusMenu && !tool && (
+          <button
+            title={`Add alert or line at ${formatPrice(plus.price)}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPlusMenu(plus);
+            }}
+            className="absolute z-30 grid h-5 w-5 place-items-center rounded-sm border border-zinc-600 bg-zinc-800 text-sm leading-none text-zinc-200 hover:border-emerald-500 hover:bg-emerald-600 hover:text-white"
+            style={{ left: plus.x - 24, top: plus.y - 10 }}
+          >
+            +
+          </button>
+        )}
+        {plusMenu && (
+          <>
+            <div className="fixed inset-0 z-30" onPointerDown={() => setPlusMenu(null)} />
+            <div
+              className="absolute z-40 w-80 overflow-hidden whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-900 py-1 text-sm shadow-2xl"
+              style={{ left: Math.max(0, plusMenu.x - 330), top: plusMenu.y - 8 }}
+            >
+              <button
+                onClick={() => {
+                  quickAlert(plusMenu.price);
+                  setPlusMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-zinc-800"
+              >
+                <BellIcon className="text-amber-400" />
+                <span>Add alert on {instrument.label} at <span className="font-mono">{formatPrice(plusMenu.price)}</span></span>
+              </button>
+              <button
+                onClick={() => {
+                  onNewAlert({ symbol, label: instrument.label, price: plusMenu.price });
+                  setPlusMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-zinc-800"
+              >
+                <BellIcon className="text-zinc-400" />
+                <span>Alert with options…</span>
+              </button>
+              <button
+                onClick={() => {
+                  const t = snap.candles[snap.candles.length - 1]?.time ?? Math.round(Date.now() / 1000);
+                  onDrawingsChange([...drawings, { id: drawingId(), type: "hline", points: [{ time: t, price: plusMenu.price }], color: "#3b82f6", width: 2 }]);
+                  setPlusMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-zinc-800"
+              >
+                <span className="w-3.5 text-center text-zinc-400">—</span>
+                <span>Draw horizontal line at <span className="font-mono">{formatPrice(plusMenu.price)}</span></span>
+              </button>
+            </div>
+          </>
+        )}
 
         {/* Main pane legend: symbol OHLC + overlay indicators (collapsible) */}
         <div className="pointer-events-none absolute left-2 top-1.5 z-10 space-y-0.5 font-mono text-xs tabular-nums">
