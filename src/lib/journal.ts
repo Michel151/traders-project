@@ -124,3 +124,19 @@ export function fmtHold(min?: number) {
   if (min < 1440) return `${(min / 60).toFixed(1)} h`;
   return `${(min / 1440).toFixed(1)} days`;
 }
+
+/** Pip size: 0.01 for JPY pairs, 0.1 for gold, 0.01 for silver, 0.0001 for other forex pairs. */
+export function pipSize(symbol: string): number {
+  const s = symbol.toUpperCase().replace(/[^A-Z]/g, "");
+  if (s.startsWith("XAU")) return 0.1;
+  if (s.startsWith("XAG")) return 0.01;
+  if (s.slice(3, 6) === "JPY") return 0.01;
+  return 0.0001;
+}
+
+/** Result in pips for forex / metals trades (undefined for crypto or open trades). */
+export function tradePips(t: Trade): number | undefined {
+  if (t.market !== "forex" || t.exitPrice === undefined) return undefined;
+  const dir = t.side === "long" ? 1 : -1;
+  return Math.round((((t.exitPrice - t.entryPrice) * dir) / pipSize(t.symbol)) * 10) / 10;
+}

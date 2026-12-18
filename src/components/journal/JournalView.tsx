@@ -9,7 +9,7 @@ import EquityChart from "@/components/journal/EquityChart";
 import GroupTable from "@/components/journal/GroupTable";
 import PnlCalendar from "@/components/journal/PnlCalendar";
 import { CSV_TEMPLATE, importTradesCsv } from "@/lib/importCsv";
-import { fmtHold, holdMinutes, tradePnl, tradeR, type Trade } from "@/lib/journal";
+import { fmtHold, holdMinutes, tradePips, tradePnl, tradeR, type Market, type Trade } from "@/lib/journal";
 import { fetchSynced, loadConnections, mergeInto, saveConnections, type Connection } from "@/lib/connections";
 import {
   EMPTY_FILTER,
@@ -41,12 +41,25 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
 }
 
 type Tab = "dashboard" | "trades" | "reports";
+type Book = "all" | Market;
+const BOOK_KEY = "tradedesk.journal.book";
+const BOOKS: { id: Book; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "forex", label: "Forex" },
+  { id: "crypto", label: "Crypto" },
+];
 type SortKey = "date" | "symbol" | "pnl" | "r" | "hold";
 
 export default function JournalView() {
   const router = useRouter();
   const { trades, loaded, update } = useJournal();
   const [tab, setTab] = useState<Tab>("dashboard");
+  const [book, setBookState] = useState<Book>("all");
+  const setBook = (b: Book) => {
+    setBookState(b);
+    setFilter((f) => ({ ...f, symbol: "", setup: "", tag: "", source: "" }));
+    localStorage.setItem(BOOK_KEY, b);
+  };
   const [filter, setFilter] = useState<JournalFilter>(EMPTY_FILTER);
   const [groupBy, setGroupBy] = useState<GroupBy>("setup");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "date", dir: -1 });
@@ -101,14 +114,21 @@ export default function JournalView() {
     if (!loaded || autoSynced.current) return;
     autoSynced.current = true;
     const list = loadConnections();
+    const savedBook = localStorage.getItem(BOOK_KEY);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only available after mount
+    if (savedBook === "forex" || savedBook === "crypto") setBookState(savedBook);
     setConnections(list);
     (async () => {
       for (const c of list) if (!c.lastSync || Date.now() - c.lastSync > AUTO_SYNC_MS) await sync(c, true);
     })();
   }, [loaded, sync]);
 
-  const filtered = useMemo(() => applyFilter(trades, filter), [trades, filter]);
-  const options = useMemo(() => filterOptions(trades), [trades]);
+  const inBook = useMemo(() => (book === "all" ? trades : trades.filter((t) => t.market === book)), [trades, book]);
+  const filtered = useMemo(() => applyFilter(inBook, filter), [inBook, filter]);
+  const options = useMemo(() => filterOptions(inBook), [inBook]);
+  const byMarket = useMemo(() => groupStats(applyFilter(trades, { ...filter, symbol: "", setup: "", tag: "", source: "" }), "market"), [trades, filter]);
+  const netPips = useMemo(() => filtered.reduce((a, t) => a + (tradePips(t) ?? 0), 0), [filtered]);
+  const showPips = book !== "crypto" && filtered.some((t) => t.market === "forex");
   const s = useMemo(() => summary(filtered), [filtered]);
   const curve = useMemo(() => equityCurve(filtered), [filtered]);
   const daily = useMemo(() => dailyPnl(filtered), [filtered]);
@@ -235,6 +255,29 @@ export default function JournalView() {
         />
       )}
 
+      {/* Book: all / forex / crypto */}
+      {trades.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            {BOOKS.map((b) => {
+              const n = b.id === "all" ? trades.length : trades.filter((t) => t.market === b.id).length;
+              return (
+                <button
+                  key={b.id}
+                  onClick={() => setBook(b.id)}
+                  className={`rounded-md px-4 py-1.5 text-sm ${book === b.id ? "bg-emerald-600 font-medium text-white" : "text-zinc-400 hover:text-zinc-100"}`}
+                >
+                  {b.label} <span className={`ml-1 text-xs ${book === b.id ? "text-emerald-100" : "text-zinc-600"}`}>{n}</span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-xs text-zinc-500">
+            {book === "all" ? "Combined performance of every account." : book === "forex" ? "Forex and metals (XAU, XAG), with results in pips." : "Crypto spot and futures."}
+          </span>
+        </div>
+      )}
+
       {/* Tabs + filters */}
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 pb-2">
         {(["dashboard", "trades", "reports"] as Tab[]).map((t) => (
@@ -332,8 +375,44 @@ export default function JournalView() {
 
       {trades.length > 0 && tab === "dashboard" && (
         <>
+          {book === "all" && byMarket.length > 1 && (
+            <div className="grid gap-3 md:grid-cols-2">
+              {byMarket.map((m) => (
+                <button
+                  key={m.key}
+                  onClick={() => setBook(m.key === "Forex" ? "forex" : "crypto")}
+                  className="flex items-center gap-4 rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-left hover:border-emerald-700"
+                  title={`Open the ${m.key} journal`}
+                >
+                  <div className="w-20 text-sm font-semibold">{m.key}</div>
+                  <div>
+                    <div className="text-xs text-zinc-500">Net P/L</div>
+                    <div className={`font-mono ${m.net >= 0 ? "text-emerald-400" : "text-red-400"}`}>{money(m.net)}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-zinc-500">Win rate</div>
+                    <div className="font-mono">{m.winRate.toFixed(1)}%</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-zinc-500">Profit factor</div>
+                    <div className="font-mono">{isFinite(m.profitFactor) ? m.profitFactor.toFixed(2) : "∞"}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-zinc-500">Trades</div>
+                    <div className="font-mono">{m.trades}</div>
+                  </div>
+                  <span className="ml-auto text-xs text-zinc-500">Open ›</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-8">
-            <Stat label="Net P/L" value={money(s.netPnl)} tone={tone(s.netPnl)} sub={`${s.closed} closed · ${s.open} open`} />
+            <Stat
+              label="Net P/L"
+              value={money(s.netPnl)}
+              tone={tone(s.netPnl)}
+              sub={book === "forex" ? `${netPips >= 0 ? "+" : ""}${netPips.toFixed(1)} pips · ${s.closed} closed` : `${s.closed} closed · ${s.open} open`}
+            />
             <Stat label="Win rate" value={`${s.winRate.toFixed(1)}%`} sub={`${s.wins}W / ${s.losses}L`} />
             <Stat label="Profit factor" value={isFinite(s.profitFactor) ? s.profitFactor.toFixed(2) : "∞"} />
             <Stat label="Expectancy" value={money(s.expectancy)} tone={tone(s.expectancy)} sub="per trade" />
@@ -420,6 +499,7 @@ export default function JournalView() {
                 <th className="px-3 py-2 text-right font-normal">Exit</th>
                 {head("pnl", "P/L", true)}
                 {head("r", "R", true)}
+                {showPips && <th className="px-3 py-2 text-right font-normal">Pips</th>}
                 {head("hold", "Held", true)}
                 <th className="px-3 py-2 font-normal">Review</th>
                 <th className="px-3 py-2 font-normal">Account</th>
@@ -428,7 +508,7 @@ export default function JournalView() {
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="px-3 py-10 text-center text-zinc-500">
+                  <td colSpan={13} className="px-3 py-10 text-center text-zinc-500">
                     No trades match these filters.
                   </td>
                 </tr>
@@ -454,6 +534,11 @@ export default function JournalView() {
                       {pnl === undefined ? "-" : money(pnl)}
                     </td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{r === undefined ? "-" : `${r.toFixed(2)}R`}</td>
+                    {showPips && (
+                      <td className={`px-3 py-2 text-right font-mono tabular-nums ${(tradePips(t) ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                        {tradePips(t) === undefined ? <span className="text-zinc-600">-</span> : `${tradePips(t)! > 0 ? "+" : ""}${tradePips(t)!.toFixed(1)}`}
+                      </td>
+                    )}
                     <td className="px-3 py-2 text-right text-zinc-400">{fmtHold(holdMinutes(t))}</td>
                     <td className="px-3 py-2 text-xs">
                       {reviewed ? (

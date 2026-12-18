@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import TradeChart from "@/components/journal/TradeChart";
 import Screenshots from "@/components/journal/Screenshots";
 import TradeForm from "@/components/TradeForm";
-import { EMOTIONS, MISTAKES, fmtHold, holdMinutes, tradePnl, tradeR, type Trade } from "@/lib/journal";
+import { EMOTIONS, MISTAKES, fmtHold, holdMinutes, tradePips, tradePnl, tradeR, type Trade } from "@/lib/journal";
 import { useJournal } from "@/lib/useJournal";
 
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -80,6 +80,12 @@ export default function TradeView() {
           <span className={`font-mono text-lg ${pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
             {money(pnl)}
             {r !== undefined && <span className="ml-2 text-sm">{r >= 0 ? "+" : ""}{r.toFixed(2)}R</span>}
+            {tradePips(t) !== undefined && (
+              <span className="ml-2 text-sm">
+                {tradePips(t)! >= 0 ? "+" : ""}
+                {tradePips(t)!.toFixed(1)} pips
+              </span>
+            )}
           </span>
         )}
         <span className="text-xs text-zinc-500">

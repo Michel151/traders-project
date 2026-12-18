@@ -126,7 +126,7 @@ export function session(t: Trade): string {
   return "After hours";
 }
 
-export type GroupBy = "symbol" | "setup" | "side" | "session" | "weekday" | "hour" | "emotion" | "mistake" | "tag" | "source" | "duration";
+export type GroupBy = "symbol" | "setup" | "side" | "session" | "weekday" | "hour" | "emotion" | "mistake" | "tag" | "source" | "duration" | "market";
 
 export const GROUP_LABELS: Record<GroupBy, string> = {
   setup: "Setup / strategy",
@@ -139,6 +139,7 @@ export const GROUP_LABELS: Record<GroupBy, string> = {
   mistake: "Mistake",
   tag: "Tag",
   source: "Account / source",
+  market: "Forex vs crypto",
   duration: "Holding time",
 };
 
@@ -162,6 +163,8 @@ function keysFor(t: Trade, by: GroupBy): string[] {
       return t.mistakeTags?.length ? t.mistakeTags : ["No mistake"];
     case "tag":
       return t.tags.length ? t.tags : ["No tag"];
+    case "market":
+      return [t.market === "forex" ? "Forex" : "Crypto"];
     case "source":
       return [t.account || t.source];
     case "duration": {
