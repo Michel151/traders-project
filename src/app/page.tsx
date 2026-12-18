@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import PriceChart, { type IndicatorState } from "@/components/PriceChart";
+import PriceChart from "@/components/PriceChart";
 import Watchlist from "@/components/Watchlist";
 import { INTERVALS, type Interval } from "@/lib/binance";
+import { DEFAULT_INDICATORS, INDICATOR_DEFS, type IndicatorInstance } from "@/lib/indicators";
 import { INSTRUMENTS, type Instrument } from "@/lib/markets";
 
-const KEY = "tradedesk.markets.v1";
-const DEFAULT_INDICATORS: IndicatorState = { ema20: true, ema50: true, ema200: false, bb: false, rsi: true, macd: false };
+const KEY = "tradedesk.markets.v2";
 
-type Saved = { symbol: string; interval: Interval; indicators: IndicatorState };
+type Saved = { symbol: string; interval: Interval; indicators: IndicatorInstance[] };
 
 function loadSaved(): Partial<Saved> {
   try {
@@ -22,7 +22,7 @@ function loadSaved(): Partial<Saved> {
 export default function MarketsPage() {
   const [instrument, setInstrument] = useState<Instrument>(INSTRUMENTS[0]);
   const [interval, setInterval] = useState<Interval>("1h");
-  const [indicators, setIndicators] = useState<IndicatorState>(DEFAULT_INDICATORS);
+  const [indicators, setIndicators] = useState<IndicatorInstance[]>(DEFAULT_INDICATORS);
   const [ready, setReady] = useState(false);
 
   // Restore the last layout after mount (localStorage is browser-only).
@@ -32,7 +32,7 @@ export default function MarketsPage() {
     /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from localStorage */
     if (inst) setInstrument(inst);
     if (s.interval && INTERVALS.includes(s.interval)) setInterval(s.interval);
-    if (s.indicators) setIndicators({ ...DEFAULT_INDICATORS, ...s.indicators });
+    if (Array.isArray(s.indicators)) setIndicators(s.indicators.filter((i) => INDICATOR_DEFS.some((d) => d.type === i.type)));
     setReady(true);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);

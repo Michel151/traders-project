@@ -82,21 +82,216 @@ export function macd(values: number[], fast = 12, slow = 26, signal = 9) {
 
 export const closes = (candles: Candle[]) => candles.map((c) => c.close);
 
-// ---- Settings shown in the chart toolbar ----
+export function wma(values: number[], period: number): number[] {
+  const out = new Array<number>(values.length).fill(NaN);
+  const denom = (period * (period + 1)) / 2;
+  for (let i = period - 1; i < values.length; i++) {
+    let sum = 0;
+    for (let j = 0; j < period; j++) sum += values[i - j] * (period - j);
+    out[i] = sum / denom;
+  }
+  return out;
+}
 
-export type IndicatorKey = "ema20" | "ema50" | "ema200" | "bb" | "rsi" | "macd";
+/** Wilder's ATR. */
+export function atr(candles: Candle[], period = 14): number[] {
+  const out = new Array<number>(candles.length).fill(NaN);
+  let prev = NaN;
+  let seed = 0;
+  for (let i = 1; i < candles.length; i++) {
+    const c = candles[i];
+    const pc = candles[i - 1].close;
+    const tr = Math.max(c.high - c.low, Math.abs(c.high - pc), Math.abs(c.low - pc));
+    if (i <= period) {
+      seed += tr;
+      if (i === period) out[i] = prev = seed / period;
+    } else out[i] = prev = (prev * (period - 1) + tr) / period;
+  }
+  return out;
+}
 
-export const INDICATORS: { key: IndicatorKey; label: string; pane: "price" | "own" }[] = [
-  { key: "ema20", label: "EMA 20", pane: "price" },
-  { key: "ema50", label: "EMA 50", pane: "price" },
-  { key: "ema200", label: "EMA 200", pane: "price" },
-  { key: "bb", label: "Bollinger 20,2", pane: "price" },
-  { key: "rsi", label: "RSI 14", pane: "own" },
-  { key: "macd", label: "MACD 12,26,9", pane: "own" },
+/** Slow stochastic: %K smoothed, %D = SMA of %K. */
+export function stochastic(candles: Candle[], kLen = 14, kSmooth = 3, dLen = 3) {
+  const raw = candles.map((_, i) => {
+    if (i < kLen - 1) return NaN;
+    let hh = -Infinity;
+    let ll = Infinity;
+    for (let j = i - kLen + 1; j <= i; j++) {
+      hh = Math.max(hh, candles[j].high);
+      ll = Math.min(ll, candles[j].low);
+    }
+    return hh === ll ? 50 : ((candles[i].close - ll) / (hh - ll)) * 100;
+  });
+  const smaSkip = (v: number[], p: number) => {
+    const first = v.findIndex((x) => !isNaN(x));
+    if (first < 0) return v.map(() => NaN);
+    const part = sma(v.slice(first), p);
+    return [...new Array<number>(first).fill(NaN), ...part];
+  };
+  const k = smaSkip(raw, kSmooth);
+  const d = smaSkip(k, dLen);
+  return { k, d };
+}
+
+// ---- Indicator registry (what the "Indicators" dialog offers) ----
+
+export type IndicatorType = "ema" | "sma" | "wma" | "bb" | "rsi" | "macd" | "stoch" | "atr";
+
+export type ParamDef = { key: string; label: string; default: number; min: number; max: number; step?: number };
+export type OutputDef = { key: string; label: string; color: string; kind: "line" | "histogram"; dashed?: boolean };
+
+export type IndicatorDef = {
+  type: IndicatorType;
+  name: string;
+  short: string;
+  description: string;
+  pane: "price" | "own";
+  params: ParamDef[];
+  outputs: OutputDef[];
+  levels?: number[]; // horizontal guide lines, e.g. RSI 70/30
+  range?: [number, number]; // fixed scale, e.g. RSI 0-100
+  compute: (candles: Candle[], p: Record<string, number>) => Record<string, number[]>;
+};
+
+const len = (d: number): ParamDef => ({ key: "length", label: "Length", default: d, min: 1, max: 500 });
+
+export const INDICATOR_DEFS: IndicatorDef[] = [
+  {
+    type: "ema",
+    name: "Moving Average Exponential",
+    short: "EMA",
+    description: "Trend line that reacts faster to recent prices.",
+    pane: "price",
+    params: [len(20)],
+    outputs: [{ key: "value", label: "EMA", color: "#f59e0b", kind: "line" }],
+    compute: (c, p) => ({ value: ema(closes(c), p.length) }),
+  },
+  {
+    type: "sma",
+    name: "Moving Average Simple",
+    short: "SMA",
+    description: "Average close over the last N candles.",
+    pane: "price",
+    params: [len(50)],
+    outputs: [{ key: "value", label: "SMA", color: "#3b82f6", kind: "line" }],
+    compute: (c, p) => ({ value: sma(closes(c), p.length) }),
+  },
+  {
+    type: "wma",
+    name: "Moving Average Weighted",
+    short: "WMA",
+    description: "Average that gives more weight to recent candles.",
+    pane: "price",
+    params: [len(20)],
+    outputs: [{ key: "value", label: "WMA", color: "#14b8a6", kind: "line" }],
+    compute: (c, p) => ({ value: wma(closes(c), p.length) }),
+  },
+  {
+    type: "bb",
+    name: "Bollinger Bands",
+    short: "BB",
+    description: "Moving average with bands two standard deviations away.",
+    pane: "price",
+    params: [len(20), { key: "mult", label: "StdDev", default: 2, min: 0.1, max: 10, step: 0.1 }],
+    outputs: [
+      { key: "upper", label: "Upper", color: "#38bdf8", kind: "line" },
+      { key: "mid", label: "Basis", color: "#f97316", kind: "line", dashed: true },
+      { key: "lower", label: "Lower", color: "#38bdf8", kind: "line" },
+    ],
+    compute: (c, p) => bollinger(closes(c), p.length, p.mult),
+  },
+  {
+    type: "rsi",
+    name: "Relative Strength Index",
+    short: "RSI",
+    description: "Momentum from 0 to 100; above 70 overbought, below 30 oversold.",
+    pane: "own",
+    params: [len(14)],
+    outputs: [{ key: "value", label: "RSI", color: "#c084fc", kind: "line" }],
+    levels: [70, 50, 30],
+    range: [0, 100],
+    compute: (c, p) => ({ value: rsi(closes(c), p.length) }),
+  },
+  {
+    type: "macd",
+    name: "MACD",
+    short: "MACD",
+    description: "Trend and momentum from two EMAs and a signal line.",
+    pane: "own",
+    params: [
+      { key: "fast", label: "Fast length", default: 12, min: 1, max: 200 },
+      { key: "slow", label: "Slow length", default: 26, min: 1, max: 400 },
+      { key: "signal", label: "Signal", default: 9, min: 1, max: 100 },
+    ],
+    outputs: [
+      { key: "hist", label: "Histogram", color: "#10b981", kind: "histogram" },
+      { key: "line", label: "MACD", color: "#3b82f6", kind: "line" },
+      { key: "signal", label: "Signal", color: "#f59e0b", kind: "line" },
+    ],
+    levels: [0],
+    compute: (c, p) => macd(closes(c), p.fast, p.slow, p.signal),
+  },
+  {
+    type: "stoch",
+    name: "Stochastic",
+    short: "Stoch",
+    description: "Where the close sits in the recent high-low range.",
+    pane: "own",
+    params: [
+      { key: "k", label: "%K length", default: 14, min: 1, max: 200 },
+      { key: "smooth", label: "%K smoothing", default: 3, min: 1, max: 50 },
+      { key: "d", label: "%D smoothing", default: 3, min: 1, max: 50 },
+    ],
+    outputs: [
+      { key: "k", label: "%K", color: "#3b82f6", kind: "line" },
+      { key: "d", label: "%D", color: "#f97316", kind: "line" },
+    ],
+    levels: [80, 20],
+    range: [0, 100],
+    compute: (c, p) => stochastic(c, p.k, p.smooth, p.d),
+  },
+  {
+    type: "atr",
+    name: "Average True Range",
+    short: "ATR",
+    description: "Volatility: average candle range, useful for stop-loss sizing.",
+    pane: "own",
+    params: [len(14)],
+    outputs: [{ key: "value", label: "ATR", color: "#ef4444", kind: "line" }],
+    compute: (c, p) => ({ value: atr(c, p.length) }),
+  },
 ];
 
-export const EMA_COLORS: Record<"ema20" | "ema50" | "ema200", string> = {
-  ema20: "#f59e0b",
-  ema50: "#3b82f6",
-  ema200: "#a855f7",
+export const defOf = (type: IndicatorType) => INDICATOR_DEFS.find((d) => d.type === type)!;
+
+/** One indicator on the chart. Several instances of the same type are allowed (e.g. EMA 20 and EMA 200). */
+export type IndicatorInstance = {
+  id: string;
+  type: IndicatorType;
+  params: Record<string, number>;
+  colors: Record<string, string>;
+  visible: boolean;
 };
+
+export function newInstance(type: IndicatorType, overrides: Partial<IndicatorInstance> = {}): IndicatorInstance {
+  const def = defOf(type);
+  return {
+    id: Math.random().toString(36).slice(2, 10),
+    type,
+    params: Object.fromEntries(def.params.map((p) => [p.key, p.default])),
+    colors: Object.fromEntries(def.outputs.map((o) => [o.key, o.color])),
+    visible: true,
+    ...overrides,
+  };
+}
+
+export function instanceTitle(inst: IndicatorInstance) {
+  const def = defOf(inst.type);
+  return `${def.short} ${def.params.map((p) => inst.params[p.key]).join(" ")}`;
+}
+
+export const DEFAULT_INDICATORS: IndicatorInstance[] = [
+  newInstance("ema", { params: { length: 20 } }),
+  newInstance("ema", { params: { length: 50 }, colors: { value: "#3b82f6" } }),
+  newInstance("rsi"),
+];

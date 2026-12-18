@@ -16,17 +16,11 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { INTERVALS, fetchCandles, formatPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
-import {
-  EMA_COLORS,
-  INDICATORS,
-  bollinger,
-  closes,
-  ema,
-  macd,
-  rsi,
-  type IndicatorKey,
-} from "@/lib/indicators";
+import { defOf, instanceTitle, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
 import type { Instrument } from "@/lib/markets";
+import IndicatorDialog from "./IndicatorDialog";
+import IndicatorSettings from "./IndicatorSettings";
+import { ChevronIcon, EyeIcon, EyeOffIcon, FxIcon, GearIcon, XIcon } from "./icons";
 
 const UP = "#10b981";
 const DOWN = "#ef4444";
@@ -42,10 +36,7 @@ async function fetchYahooCandles(symbol: string, interval: Interval): Promise<Ca
 const t = (c: Candle) => c.time as UTCTimestamp;
 const toBar = (c: Candle) => ({ time: t(c), open: c.open, high: c.high, low: c.low, close: c.close });
 const toVol = (c: Candle) => ({ time: t(c), value: c.volume, color: c.close >= c.open ? `${UP}55` : `${DOWN}55` });
-const line = (candles: Candle[], values: number[]) =>
-  candles.flatMap((c, i) => (Number.isFinite(values[i]) ? [{ time: t(c), value: values[i] }] : []));
 
-/** Merge fresh candles into the stored array (replace same time, append newer). */
 function merge(data: Candle[], fresh: Candle[]) {
   for (const c of fresh) {
     const last = data[data.length - 1];
@@ -54,9 +45,14 @@ function merge(data: Candle[], fresh: Candle[]) {
   }
 }
 
-type Legend = { o: number; h: number; l: number; c: number; v: number; chg: number };
+function fmtVal(v: number | undefined) {
+  if (v === undefined || !Number.isFinite(v)) return "∅";
+  const a = Math.abs(v);
+  const d = a >= 1000 ? 2 : a >= 10 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : 6;
+  return v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
 
-export type IndicatorState = Record<IndicatorKey, boolean>;
+type Rendered = { series: Record<string, ISeriesApi<SeriesType>>; outputs: Record<string, number[]>; pane: number };
 
 export default function PriceChart({
   instrument,
@@ -68,57 +64,73 @@ export default function PriceChart({
   instrument: Instrument;
   interval: Interval;
   onIntervalChange: (i: Interval) => void;
-  indicators: IndicatorState;
-  onIndicatorsChange: (s: IndicatorState) => void;
+  indicators: IndicatorInstance[];
+  onIndicatorsChange: (s: IndicatorInstance[]) => void;
 }) {
   const { id: symbol, source } = instrument;
+  const wrap = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candleSeries = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volSeries = useRef<ISeriesApi<"Histogram"> | null>(null);
-  const indSeries = useRef<Partial<Record<string, ISeriesApi<SeriesType>>>>({});
+  const rendered = useRef<Map<string, Rendered>>(new Map());
   const data = useRef<Candle[]>([]);
-  const enabled = useRef(indicators);
+  const current = useRef(indicators);
+
   const [error, setError] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const loading = loadedKey !== `${symbol}|${interval}`;
-  const [legend, setLegend] = useState<Legend | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // Snapshot of candles + indicator values for the legend (refs can't be read during render).
+  const [snap, setSnap] = useState<{ candles: Candle[]; outputs: Record<string, Record<string, number[]>>; panes: Record<string, number> }>({
+    candles: [],
+    outputs: {},
+    panes: {},
+  });
+  const [paneTops, setPaneTops] = useState<number[]>([]);
+  const [collapsed, setCollapsed] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<IndicatorInstance | null>(null);
+  const [activeRow, setActiveRow] = useState<string | null>(null); // legend row showing its buttons
 
-  const lastLegend = useCallback(() => {
-    const d = data.current;
-    const c = d[d.length - 1];
-    if (!c) return null;
-    const prev = d[d.length - 2]?.close ?? c.open;
-    return { o: c.open, h: c.high, l: c.low, c: c.close, v: c.volume, chg: ((c.close - prev) / prev) * 100 };
+  /** Pixel offset of each pane's top edge inside the chart box, for placing pane legends. */
+  const measurePanes = useCallback(() => {
+    const c = chart.current;
+    const root = wrap.current;
+    if (!c || !root) return;
+    const top0 = root.getBoundingClientRect().top;
+    const tops = c.panes().map((p) => (p.getHTMLElement()?.getBoundingClientRect().top ?? top0) - top0);
+    setPaneTops((prev) => (prev.length === tops.length && prev.every((v, i) => Math.abs(v - tops[i]) < 1) ? prev : tops));
   }, []);
 
-  /** Recompute every enabled indicator from the stored candles. */
+  /** Recompute every indicator from the stored candles and push to its series. */
   const renderIndicators = useCallback(() => {
     const d = data.current;
-    const s = indSeries.current;
-    const cl = closes(d);
-    const on = enabled.current;
-    (["ema20", "ema50", "ema200"] as const).forEach((k) => {
-      if (on[k]) s[k]?.setData(line(d, ema(cl, Number(k.slice(3)))));
-    });
-    if (on.bb) {
-      const b = bollinger(cl, 20, 2);
-      s.bbUpper?.setData(line(d, b.upper));
-      s.bbMid?.setData(line(d, b.mid));
-      s.bbLower?.setData(line(d, b.lower));
+    for (const inst of current.current) {
+      const r = rendered.current.get(inst.id);
+      if (!r) continue;
+      const def = defOf(inst.type);
+      r.outputs = d.length ? def.compute(d, inst.params) : {};
+      for (const o of def.outputs) {
+        const vals = r.outputs[o.key] ?? [];
+        const color = inst.colors[o.key] ?? o.color;
+        const points = d.flatMap((c, i) => {
+          const v = vals[i];
+          if (!Number.isFinite(v)) return [];
+          if (o.kind === "histogram") return [{ time: t(c), value: v, color: v >= 0 ? `${UP}99` : `${DOWN}99` }];
+          return [{ time: t(c), value: v }];
+        });
+        if (o.kind === "histogram" && color !== o.color) points.forEach((p) => ((p as { color?: string }).color = `${color}99`));
+        r.series[o.key]?.setData(points);
+      }
     }
-    if (on.rsi) s.rsi?.setData(line(d, rsi(cl, 14)));
-    if (on.macd) {
-      const m = macd(cl);
-      s.macdLine?.setData(line(d, m.line));
-      s.macdSignal?.setData(line(d, m.signal));
-      s.macdHist?.setData(
-        d.flatMap((c, i) =>
-          Number.isFinite(m.hist[i]) ? [{ time: t(c), value: m.hist[i], color: m.hist[i] >= 0 ? `${UP}99` : `${DOWN}99` }] : [],
-        ),
-      );
+    const outputs: Record<string, Record<string, number[]>> = {};
+    const panes: Record<string, number> = {};
+    for (const [id, r] of rendered.current) {
+      outputs[id] = r.outputs;
+      panes[id] = r.pane;
     }
+    setSnap({ candles: [...d], outputs, panes });
   }, []);
 
   // Create the chart once.
@@ -130,6 +142,7 @@ export default function PriceChart({
         background: { type: ColorType.Solid, color: "#09090b" },
         textColor: "#a1a1aa",
         panes: { separatorColor: "#27272a", separatorHoverColor: "#3f3f46" },
+        attributionLogo: false,
       },
       grid: { vertLines: { color: "#18181b" }, horzLines: { color: "#18181b" } },
       crosshair: { mode: CrosshairMode.Normal },
@@ -152,72 +165,74 @@ export default function PriceChart({
     c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 
     const onMove = (p: MouseEventParams) => {
-      const bar = candleSeries.current && p.seriesData.get(candleSeries.current);
-      if (!bar || !("open" in bar)) return setLegend(lastLegend());
-      const i = data.current.findIndex((x) => x.time === bar.time);
-      const prev = i > 0 ? data.current[i - 1].close : bar.open;
-      setLegend({
-        o: bar.open, h: bar.high, l: bar.low, c: bar.close,
-        v: data.current[i]?.volume ?? 0,
-        chg: ((bar.close - prev) / prev) * 100,
-      });
+      if (p.time === undefined) setHoverIdx(null);
+      else setHoverIdx(data.current.findIndex((x) => x.time === p.time));
+      measurePanes();
     };
     c.subscribeCrosshairMove(onMove);
     chart.current = c;
+    const store = rendered.current;
+    const ro = new ResizeObserver(() => requestAnimationFrame(measurePanes));
+    ro.observe(box.current);
     return () => {
+      ro.disconnect();
       c.unsubscribeCrosshairMove(onMove);
       c.remove();
       chart.current = null;
-      indSeries.current = {};
+      store.clear();
     };
-  }, [lastLegend]);
+  }, [measurePanes]);
 
-  // Add / remove indicator series when the selection changes.
+  // Rebuild indicator series whenever the list or their settings change.
   useEffect(() => {
     const c = chart.current;
     if (!c) return;
-    enabled.current = indicators;
-    for (const s of Object.values(indSeries.current)) if (s) c.removeSeries(s);
-    indSeries.current = {};
+    current.current = indicators;
+    for (const r of rendered.current.values()) for (const s of Object.values(r.series)) c.removeSeries(s);
+    rendered.current.clear();
     for (let p = c.panes().length - 1; p >= 1; p--) c.removePane(p);
 
-    const s = indSeries.current;
-    const opts = { lineWidth: 1 as const, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
-    (["ema20", "ema50", "ema200"] as const).forEach((k) => {
-      if (indicators[k]) s[k] = c.addSeries(LineSeries, { ...opts, color: EMA_COLORS[k], lineWidth: 2 });
-    });
-    if (indicators.bb) {
-      s.bbUpper = c.addSeries(LineSeries, { ...opts, color: "#38bdf8" });
-      s.bbMid = c.addSeries(LineSeries, { ...opts, color: "#38bdf888", lineStyle: LineStyle.Dashed });
-      s.bbLower = c.addSeries(LineSeries, { ...opts, color: "#38bdf8" });
+    let nextPane = 1;
+    for (const inst of indicators) {
+      const def = defOf(inst.type);
+      const pane = def.pane === "price" ? 0 : nextPane++;
+      const series: Record<string, ISeriesApi<SeriesType>> = {};
+      def.outputs.forEach((o, idx) => {
+        const color = inst.colors[o.key] ?? o.color;
+        const common = {
+          visible: inst.visible,
+          priceLineVisible: false,
+          lastValueVisible: pane > 0 && idx === def.outputs.length - 1,
+          ...(def.range ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: def.range![0], maxValue: def.range![1] } }) } : {}),
+        };
+        const s =
+          o.kind === "histogram"
+            ? c.addSeries(HistogramSeries, common, pane)
+            : c.addSeries(
+                LineSeries,
+                {
+                  ...common,
+                  color,
+                  lineWidth: def.pane === "price" ? 2 : 1,
+                  lineStyle: o.dashed ? LineStyle.Dashed : LineStyle.Solid,
+                  crosshairMarkerVisible: false,
+                },
+                pane,
+              );
+        if (idx === 0 && def.range) s.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
+        if (idx === 0 && def.levels) {
+          for (const lvl of def.levels) {
+            s.createPriceLine({ price: lvl, color: "#52525b", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+          }
+        }
+        series[o.key] = s;
+      });
+      rendered.current.set(inst.id, { series, outputs: {}, pane });
     }
-    let pane = 1;
-    if (indicators.rsi) {
-      const r = c.addSeries(
-        LineSeries,
-        {
-          ...opts,
-          color: "#c084fc",
-          lastValueVisible: true,
-          autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
-        },
-        pane,
-      );
-      r.createPriceLine({ price: 70, color: "#52525b", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
-      r.createPriceLine({ price: 30, color: "#52525b", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
-      s.rsi = r;
-      pane++;
-    }
-    if (indicators.macd) {
-      s.macdHist = c.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane);
-      s.macdLine = c.addSeries(LineSeries, { ...opts, color: "#3b82f6" }, pane);
-      s.macdSignal = c.addSeries(LineSeries, { ...opts, color: "#f59e0b" }, pane);
-      pane++;
-    }
-    // Price pane gets most of the height; each indicator pane about a fifth.
     c.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 1 : 0.28));
     renderIndicators();
-  }, [indicators, renderIndicators]);
+    requestAnimationFrame(measurePanes);
+  }, [indicators, renderIndicators, measurePanes]);
 
   // Load history, then keep the last candle live (WebSocket for crypto, polling for forex).
   useEffect(() => {
@@ -227,12 +242,6 @@ export default function PriceChart({
     volSeries.current?.setData([]);
     renderIndicators();
 
-    const applyAll = () => {
-      candleSeries.current?.setData(data.current.map(toBar));
-      volSeries.current?.setData(data.current.map(toVol));
-      renderIndicators();
-      setLegend(lastLegend());
-    };
     const applyLive = (fresh: Candle[]) => {
       if (!data.current.length) return;
       merge(data.current, fresh);
@@ -242,7 +251,6 @@ export default function PriceChart({
         volSeries.current?.update(toVol(c));
       }
       renderIndicators();
-      setLegend(lastLegend());
     };
 
     const load = source === "binance" ? fetchCandles : fetchYahooCandles;
@@ -251,7 +259,9 @@ export default function PriceChart({
         if (cancelled) return;
         setError(null);
         data.current = d;
-        applyAll();
+        candleSeries.current?.setData(d.map(toBar));
+        volSeries.current?.setData(d.map(toVol));
+        renderIndicators();
         chart.current?.timeScale().fitContent();
         chart.current?.timeScale().scrollToRealTime();
       })
@@ -277,10 +287,61 @@ export default function PriceChart({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [symbol, source, interval, renderIndicators, lastLegend]);
+  }, [symbol, source, interval, renderIndicators]);
 
-  const activeCount = Object.values(indicators).filter(Boolean).length;
-  const up = (legend?.chg ?? 0) >= 0;
+  // ---- indicator list actions ----
+  const update = (inst: IndicatorInstance) => onIndicatorsChange(indicators.map((i) => (i.id === inst.id ? inst : i)));
+  const remove = (id: string) => onIndicatorsChange(indicators.filter((i) => i.id !== id));
+  const add = (type: IndicatorType) => onIndicatorsChange([...indicators, newInstance(type)]);
+
+  // ---- legend values (read at hovered bar, else the last bar) ----
+  const d = snap.candles;
+  const idx = hoverIdx !== null && hoverIdx >= 0 ? hoverIdx : d.length - 1;
+  const bar = d[idx];
+  const prevClose = idx > 0 ? d[idx - 1].close : bar?.open;
+  const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : 0;
+  const up = chg >= 0;
+
+  const priceInds = indicators.filter((i) => defOf(i.type).pane === "price");
+  const paneInds = indicators.filter((i) => defOf(i.type).pane === "own");
+
+  const row = (inst: IndicatorInstance) => {
+    const def = defOf(inst.type);
+    const outputs = snap.outputs[inst.id] ?? {};
+    return (
+      <div
+        key={inst.id}
+        onMouseEnter={() => setActiveRow(inst.id)}
+        onMouseLeave={() => setActiveRow((r) => (r === inst.id ? null : r))}
+        onClick={() => setActiveRow(inst.id)}
+        className={`group pointer-events-auto flex h-6 w-fit items-center gap-2 rounded border px-1 ${
+          activeRow === inst.id ? "border-zinc-700 bg-zinc-900/90" : "border-transparent"
+        }`}
+      >
+        <span className={inst.visible ? "text-zinc-300" : "text-zinc-600"}>{instanceTitle(inst)}</span>
+        {inst.visible && (
+          <span className="flex gap-2">
+            {def.outputs.map((o) => (
+              <span key={o.key} style={{ color: inst.colors[o.key] ?? o.color }}>
+                {fmtVal(outputs[o.key]?.[idx])}
+              </span>
+            ))}
+          </span>
+        )}
+        <span className={`items-center gap-0.5 text-zinc-400 ${activeRow === inst.id ? "flex" : "hidden"}`}>
+          <button title={inst.visible ? "Hide" : "Show"} onClick={() => update({ ...inst, visible: !inst.visible })} className="rounded p-0.5 hover:bg-zinc-700 hover:text-zinc-100">
+            {inst.visible ? <EyeIcon /> : <EyeOffIcon />}
+          </button>
+          <button title="Settings" onClick={() => setEditing(inst)} className="rounded p-0.5 hover:bg-zinc-700 hover:text-zinc-100">
+            <GearIcon />
+          </button>
+          <button title="Remove" onClick={() => remove(inst.id)} className="rounded p-0.5 hover:bg-zinc-700 hover:text-red-400">
+            <XIcon />
+          </button>
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -295,58 +356,81 @@ export default function PriceChart({
             {i}
           </button>
         ))}
-        <div className="relative ml-2">
-          <button
-            onClick={() => setMenuOpen((o) => !o)}
-            className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
-          >
-            Indicators{activeCount ? ` (${activeCount})` : ""}
-          </button>
-          {menuOpen && (
-            <div className="absolute left-0 top-7 z-20 w-48 rounded-md border border-zinc-700 bg-zinc-900 p-1 shadow-xl">
-              {INDICATORS.map((ind) => (
-                <label key={ind.key} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-zinc-800">
-                  <input
-                    type="checkbox"
-                    checked={indicators[ind.key]}
-                    onChange={(e) => onIndicatorsChange({ ...indicators, [ind.key]: e.target.checked })}
-                    className="accent-emerald-500"
-                  />
-                  {ind.label}
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
+        <span className="mx-1 h-4 w-px bg-zinc-800" />
+        <button
+          onClick={() => setDialogOpen(true)}
+          className="flex items-center gap-1.5 rounded px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+        >
+          <FxIcon /> Indicators
+        </button>
         {source === "yahoo" && <span className="ml-auto text-[11px] text-zinc-500">Refreshes every 15s</span>}
-        {source === "binance" && <span className="ml-auto flex items-center gap-1 text-[11px] text-emerald-500"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Live</span>}
+        {source === "binance" && (
+          <span className="ml-auto flex items-center gap-1 text-[11px] text-emerald-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Live
+          </span>
+        )}
       </div>
 
-      <div className="relative min-h-0 flex-1" onClick={() => menuOpen && setMenuOpen(false)}>
+      <div ref={wrap} className="relative min-h-0 flex-1">
         <div ref={box} className="absolute inset-0" />
-        <div className="pointer-events-none absolute left-3 top-2 z-10 font-mono text-xs tabular-nums">
-          {legend && (
-            <div className="flex flex-wrap gap-x-3 text-zinc-400">
-              <span>O <span className={up ? "text-emerald-400" : "text-red-400"}>{formatPrice(legend.o)}</span></span>
-              <span>H <span className={up ? "text-emerald-400" : "text-red-400"}>{formatPrice(legend.h)}</span></span>
-              <span>L <span className={up ? "text-emerald-400" : "text-red-400"}>{formatPrice(legend.l)}</span></span>
-              <span>C <span className={up ? "text-emerald-400" : "text-red-400"}>{formatPrice(legend.c)}</span></span>
-              <span className={up ? "text-emerald-400" : "text-red-400"}>{up ? "+" : ""}{legend.chg.toFixed(2)}%</span>
-              {source === "binance" && <span>Vol {legend.v.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>}
+
+        {/* Main pane legend: symbol OHLC + overlay indicators (collapsible) */}
+        <div className="pointer-events-none absolute left-2 top-1.5 z-10 space-y-0.5 font-mono text-xs tabular-nums">
+          {bar && (
+            <div className="flex flex-wrap gap-x-3 px-1 text-zinc-400">
+              <span className="font-sans font-medium text-zinc-200">{instrument.label} · {interval}</span>
+              {(["open", "high", "low", "close"] as const).map((k) => (
+                <span key={k}>
+                  {k[0].toUpperCase()} <span className={up ? "text-emerald-400" : "text-red-400"}>{formatPrice(bar[k])}</span>
+                </span>
+              ))}
+              <span className={up ? "text-emerald-400" : "text-red-400"}>{up ? "+" : ""}{chg.toFixed(2)}%</span>
+              {source === "binance" && <span>Vol {bar.volume.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>}
             </div>
           )}
-          <div className="mt-1 flex flex-wrap gap-x-3">
-            {(["ema20", "ema50", "ema200"] as const).filter((k) => indicators[k]).map((k) => (
-              <span key={k} style={{ color: EMA_COLORS[k] }}>EMA {k.slice(3)}</span>
-            ))}
-            {indicators.bb && <span className="text-sky-400">BB 20,2</span>}
-          </div>
+          {!collapsed && priceInds.map(row)}
+          {priceInds.length > 0 && (
+            <button
+              onClick={() => setCollapsed((v) => !v)}
+              title={collapsed ? "Show indicator legend" : "Hide indicator legend"}
+              className="pointer-events-auto ml-1 flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-100"
+            >
+              <ChevronIcon up={!collapsed} />
+              {collapsed && <span>{priceInds.length}</span>}
+            </button>
+          )}
         </div>
+
+        {/* One legend per indicator pane, placed at the top of its pane */}
+        {paneInds.map((inst) => {
+          const pane = snap.panes[inst.id];
+          const top = pane !== undefined ? paneTops[pane] : undefined;
+          if (top === undefined) return null;
+          return (
+            <div key={inst.id} className="pointer-events-none absolute left-2 z-10 font-mono text-xs tabular-nums" style={{ top: top + 4 }}>
+              {row(inst)}
+            </div>
+          );
+        })}
+
         {loading && <div className="absolute inset-0 z-10 grid place-items-center text-sm text-zinc-500">Loading {instrument.label}…</div>}
         {error && !loading && (
           <div className="absolute inset-0 z-10 grid place-items-center text-sm text-red-400">Could not load data: {error}</div>
         )}
       </div>
+
+      {dialogOpen && <IndicatorDialog onAdd={add} onClose={() => setDialogOpen(false)} />}
+      {editing && (
+        <IndicatorSettings
+          instance={editing}
+          onClose={() => setEditing(null)}
+          onSave={(inst) => {
+            update(inst);
+            setEditing(null);
+          }}
+        />
+      )}
     </div>
   );
 }
