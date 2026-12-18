@@ -11,6 +11,7 @@ import {
   LineSeries,
   LineStyle,
   LineType,
+  PriceScaleMode,
   createChart,
   type IChartApi,
   type IPriceLine,
@@ -34,6 +35,7 @@ import DrawingSettings from "./DrawingSettings";
 import DrawingToolbar from "./DrawingToolbar";
 import IndicatorDialog from "./IndicatorDialog";
 import IndicatorSettings from "./IndicatorSettings";
+import ContextMenu, { type MenuItem } from "./ContextMenu";
 import { BellIcon, CameraIcon, ChevronIcon, FullscreenIcon, EyeIcon, EyeOffIcon, FxIcon, GearIcon, XIcon } from "./icons";
 
 const UP = "#10b981";
@@ -67,12 +69,14 @@ function fmtVal(v: number | undefined) {
 }
 
 const PREFS_KEY = "tradedesk.chart.prefs.v1";
-type Prefs = { chartType: ChartType; tz: string };
+type ScaleMode = "normal" | "log" | "percent";
+type Prefs = { chartType: ChartType; tz: string; scale: ScaleMode };
+const DEFAULT_PREFS: Prefs = { chartType: "candles", tz: "local", scale: "normal" };
 function loadPrefs(): Prefs {
   try {
-    return { chartType: "candles", tz: "local", ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
   } catch {
-    return { chartType: "candles", tz: "local" };
+    return DEFAULT_PREFS;
   }
 }
 
@@ -130,7 +134,10 @@ export default function PriceChart({
   const volSeries = useRef<ISeriesApi<"Histogram"> | null>(null);
   const altSeries = useRef<ISeriesApi<"Bar"> | ISeriesApi<"Line"> | ISeriesApi<"Area"> | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const [prefs, setPrefs] = useState<Prefs>(() => (typeof window === "undefined" ? { chartType: "candles", tz: "local" } : loadPrefs()));
+  const [prefs, setPrefs] = useState<Prefs>(() => (typeof window === "undefined" ? DEFAULT_PREFS : loadPrefs()));
+  const [menu, setMenu] = useState<{ x: number; y: number; w: number; h: number; items: MenuItem[] } | null>(null);
+  const [awayFromNow, setAwayFromNow] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const chartTypeRef = useRef(prefs.chartType);
   const loadingMore = useRef(false);
   const loadMoreRef = useRef<(() => Promise<void>) | null>(null);
@@ -590,15 +597,59 @@ export default function PriceChart({
     [onNewAlert, symbol, instrument.label, lastClose],
   );
 
-  // Hotkeys: Alt+T/H/V/F drawing tools, Alt+A alert.
+  // Price scale mode (normal / logarithmic / percent), like the toggles at TradingView's bottom right.
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    const mode = prefs.scale === "log" ? PriceScaleMode.Logarithmic : prefs.scale === "percent" ? PriceScaleMode.Percentage : PriceScaleMode.Normal;
+    c.priceScale("right").applyOptions({ mode });
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  }, [prefs, api]);
+
+  // Show the "scroll to the latest bar" button once the user has scrolled back in time.
+  useEffect(() => {
+    const c = api?.chart;
+    if (!c) return;
+    const ts = c.timeScale();
+    const onRange = () => {
+      const pos = ts.scrollPosition();
+      setAwayFromNow(pos < -3);
+    };
+    ts.subscribeVisibleLogicalRangeChange(onRange);
+    return () => ts.unsubscribeVisibleLogicalRangeChange(onRange);
+  }, [api]);
+
+  /** Reset chart view: default zoom, latest bar in view, every price scale back on auto. */
+  const resetView = useCallback(() => {
+    const c = chart.current;
+    if (!c) return;
+    c.timeScale().resetTimeScale();
+    c.timeScale().applyOptions({ rightOffset: 8 });
+    c.timeScale().scrollToRealTime();
+    c.priceScale("right").applyOptions({ autoScale: true });
+    for (const r of rendered.current.values()) for (const s of Object.values(r.series)) s.priceScale().applyOptions({ autoScale: true });
+  }, []);
+
+  // Hotkeys: Alt+T/H/V/F drawing tools, Alt+A alert, Alt+R reset view.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!active || !e.altKey || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+      if (!active || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return;
+      if (e.key === "/" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setDialogOpen(true);
+        return;
+      }
+      if (!e.altKey) return;
       const k = (e.shiftKey ? "Shift+" : "") + e.key.toUpperCase();
       if (k === "A") {
         e.preventDefault();
         newPriceAlert();
+        return;
+      }
+      if (k === "R") {
+        e.preventDefault();
+        resetView();
         return;
       }
       const t = TOOLS.find((x) => x.hotkey === `Alt+${k}`);
@@ -609,7 +660,7 @@ export default function PriceChart({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [newPriceAlert, active]);
+  }, [newPriceAlert, active, resetView]);
 
   /** Drawing changes go through here so they can be undone. A drag is one undo step. */
   const changeDrawings = useCallback(
@@ -655,6 +706,123 @@ export default function PriceChart({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [undo, redo, active]);
+
+  /**
+   * Free 2D dragging like TradingView: the chart library pans time; we add vertical panning of the
+   * price pane (this switches the price scale to manual until "Reset chart view" / "auto").
+   */
+  function onWrapPointerDown(e: React.PointerEvent) {
+    if (!tool) setSelectedDrawing(null);
+    if (tool || !api || e.button !== 0 || (e.target as HTMLElement).tagName !== "CANVAS" || prefs.scale !== "normal") return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const { width, height } = api.chart.paneSize(0);
+    if (e.clientX - r.left > width || e.clientY - r.top > height) return;
+    const scale = api.chart.priceScale("right");
+    const startY = e.clientY;
+    let start: { from: number; to: number } | null = null;
+    const move = (ev: PointerEvent) => {
+      const dy = ev.clientY - startY;
+      if (!start) {
+        if (Math.abs(dy) < 4) return;
+        const vr = scale.getVisibleRange();
+        if (!vr) return;
+        start = { from: vr.from, to: vr.to };
+        scale.applyOptions({ autoScale: false });
+      }
+      const perPx = (start.to - start.from) / height;
+      scale.setVisibleRange({ from: start.from + dy * perPx, to: start.to + dy * perPx });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  function onWrapContextMenu(e: React.MouseEvent) {
+    // Drawings open their own menu; while drawing, right-click cancels the tool.
+    if (e.defaultPrevented || tool || !api) return;
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const { width, height } = api.chart.paneSize(0);
+    const p = y >= 0 && y <= height && x <= width ? api.series.coordinateToPrice(y) : null;
+    const t = x <= width ? api.chart.timeScale().coordinateToTime(x) : null;
+    setPlusMenu(null);
+    setMenu({ x, y, w: r.width, h: r.height, items: menuItems({ price: p === null ? null : roundPrice(p), time: typeof t === "number" ? t : null }) });
+  }
+
+  function copyText(text: string) {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(text);
+    window.setTimeout(() => setCopied((c) => (c === text ? null : c)), 1500);
+  }
+
+  function menuItems(m: { price: number | null; time: number | null }): MenuItem[] {
+    const lastT = snap.candles[snap.candles.length - 1]?.time ?? Math.round(Date.now() / 1000);
+    const priceTxt = m.price !== null ? formatPrice(m.price) : "";
+    const items: MenuItem[] = [{ label: "Reset chart view", hint: "Alt + R", icon: "⟲", onClick: resetView }];
+    if (m.price !== null) {
+      const price = m.price;
+      items.push(
+        { label: <>Copy price <span className="font-mono">{priceTxt}</span></>, icon: "⧉", onClick: () => copyText(String(price)) },
+        "sep",
+        {
+          label: <>Add alert on {instrument.label} at <span className="font-mono">{priceTxt}</span></>,
+          icon: <BellIcon className="text-amber-400" />,
+          hint: "Alt + A",
+          onClick: () => quickAlert(price),
+        },
+        { label: "Alert with options…", icon: <BellIcon />, onClick: () => onNewAlert({ symbol, label: instrument.label, price }) },
+        {
+          label: <>Draw horizontal line at <span className="font-mono">{priceTxt}</span></>,
+          icon: "—",
+          hint: "Alt + H",
+          onClick: () => changeDrawings([...drawings, { id: drawingId(), type: "hline", points: [{ time: lastT, price }], color: "#3b82f6", width: 2 }]),
+        },
+      );
+      if (m.time !== null) {
+        const time = m.time;
+        items.push({
+          label: "Draw vertical line here",
+          icon: "│",
+          hint: "Alt + V",
+          onClick: () => changeDrawings([...drawings, { id: drawingId(), type: "vline", points: [{ time, price }], color: "#3b82f6", width: 2 }]),
+        });
+      }
+    }
+    items.push(
+      "sep",
+      { label: "Add indicator…", icon: <FxIcon />, hint: "/", onClick: () => setDialogOpen(true) },
+      { label: "Logarithmic scale", checked: prefs.scale === "log", onClick: () => setPrefs({ ...prefs, scale: prefs.scale === "log" ? "normal" : "log" }) },
+      { label: "Percent scale", checked: prefs.scale === "percent", onClick: () => setPrefs({ ...prefs, scale: prefs.scale === "percent" ? "normal" : "percent" }) },
+      "sep",
+      { label: drawingsHidden ? "Show all drawings" : "Hide all drawings", icon: drawingsHidden ? <EyeIcon /> : <EyeOffIcon />, onClick: () => setDrawingsHidden(!drawingsHidden) },
+      {
+        label: `Remove ${drawings.length} drawing${drawings.length === 1 ? "" : "s"}`,
+        icon: "🗑",
+        danger: true,
+        disabled: !drawings.length,
+        onClick: () => {
+          changeDrawings(drawings.filter((d) => d.locked));
+          setSelectedDrawing(null);
+        },
+      },
+      {
+        label: `Remove ${indicators.length} indicator${indicators.length === 1 ? "" : "s"}`,
+        icon: <XIcon />,
+        danger: true,
+        disabled: !indicators.length,
+        onClick: () => onIndicatorsChange([]),
+      },
+      "sep",
+      { label: "Take snapshot", icon: <CameraIcon />, onClick: () => snapshot() },
+      { label: "Fullscreen", icon: <FullscreenIcon />, onClick: toggleFullscreen },
+    );
+    return items;
+  }
 
   function onWrapMove(e: React.MouseEvent) {
     if (!api || plusMenu) return;
@@ -851,9 +1019,10 @@ export default function PriceChart({
       <div
         ref={wrap}
         className="relative min-h-0 flex-1"
-        onPointerDown={() => !tool && setSelectedDrawing(null)}
+        onPointerDown={onWrapPointerDown}
         onMouseMove={onWrapMove}
         onMouseLeave={() => setPlus(null)}
+        onContextMenu={onWrapContextMenu}
       >
         <div ref={box} className="absolute inset-0" />
         <DrawingLayer
@@ -881,6 +1050,63 @@ export default function PriceChart({
           active={active}
           onAlertRemove={(id) => onAlertsChange((all) => all.filter((a) => a.id !== id))}
         />
+
+        {/* Right-click menu */}
+        {menu && api && (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            bounds={{ w: menu.w, h: menu.h }}
+            items={menu.items}
+            onClose={() => setMenu(null)}
+          />
+        )}
+        {copied && (
+          <div className="pointer-events-none absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded bg-zinc-800 px-3 py-1 text-xs text-zinc-200 shadow">
+            Copied {copied}
+          </div>
+        )}
+
+        {/* Bottom right: scroll to latest bar, and scale toggles (like TradingView) */}
+        {awayFromNow && !compact && (
+          <button
+            title="Scroll to the most recent bar"
+            onClick={() => api?.chart.timeScale().scrollToRealTime()}
+            className="absolute bottom-10 z-20 grid h-7 w-7 place-items-center rounded border border-zinc-700 bg-zinc-900/90 text-zinc-300 hover:border-emerald-500 hover:text-white"
+            style={{ right: 80 }}
+          >
+            »
+          </button>
+        )}
+        {awayFromNow && compact && (
+          <button
+            title="Scroll to the most recent bar"
+            onClick={() => api?.chart.timeScale().scrollToRealTime()}
+            className="absolute bottom-9 right-20 z-20 grid h-6 w-6 place-items-center rounded border border-zinc-700 bg-zinc-900/90 text-xs text-zinc-300 hover:text-white"
+          >
+            »
+          </button>
+        )}
+        <div className="absolute bottom-0.5 right-1 z-20 flex gap-0.5 text-[10px]">
+          {(
+            [
+              ["percent", "%", "Percent scale"],
+              ["log", "log", "Logarithmic scale"],
+            ] as const
+          ).map(([mode, label, title]) => (
+            <button
+              key={mode}
+              title={title}
+              onClick={() => setPrefs({ ...prefs, scale: prefs.scale === mode ? "normal" : mode })}
+              className={`rounded px-1 ${prefs.scale === mode ? "bg-emerald-600/30 text-emerald-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}
+            >
+              {label}
+            </button>
+          ))}
+          <button title="Reset chart view (Alt + R)" onClick={resetView} className="rounded px-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200">
+            auto
+          </button>
+        </div>
 
         {/* "+" on the price scale */}
         {plus && !plusMenu && !tool && (

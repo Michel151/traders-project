@@ -23,6 +23,10 @@ Requires Node.js 20 or newer.
   - No API keys needed for either.
   - Chart types (candles, hollow, Heikin Ashi, bars, line, area), time zone picker, PNG snapshot, fullscreen,
     and older crypto history loads as you scroll left.
+- **Chart navigation** (TradingView-style): drag to pan in any direction, wheel to zoom, drag the price or time axis to stretch,
+  right-click menu (reset view, copy price, alert / horizontal / vertical line at the cursor, add indicator, log and percent
+  scale, hide or remove drawings, remove indicators, snapshot, fullscreen), "scroll to latest bar" button, `%` / `log` / `auto`
+  scale toggles, Alt+R resets the view, `/` opens Indicators.
 - **Indicator templates**: save the current indicator set under a name and apply or add it on any chart; five built-in sets.
 - **Watchlists**: Favourites plus your own lists (rename, delete), search across every Binance USDT/USDC pair and
   forex, sortable columns, and a symbol panel with 24h range and volume.
