@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { newId, type Market, type Side, type Trade } from "@/lib/journal";
+import SymbolPicker from "./journal/SymbolPicker";
 
 const MARKETS: Market[] = ["forex", "crypto"];
 const EMOTIONS = ["Calm", "Confident", "FOMO", "Fearful", "Greedy", "Revenge", "Bored"];
@@ -17,15 +18,23 @@ function nowLocal() {
 const num = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : Number(v));
 const str = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : String(v));
 
-export default function TradeForm({ initial, onSave, onCancel }: {
+export default function TradeForm({ initial, onSave, onCancel, defaultMarket = "forex" }: {
   initial?: Trade;
+  defaultMarket?: Market;
   onSave: (t: Trade) => void;
   onCancel: () => void;
 }) {
   const [side, setSide] = useState<Side>(initial?.side ?? "long");
+  const [market, setMarket] = useState<Market>(initial?.market ?? defaultMarket);
+  const [symbol, setSymbol] = useState(initial?.symbol ?? "");
+  const [symbolError, setSymbolError] = useState(false);
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!symbol.trim()) {
+      setSymbolError(true);
+      return;
+    }
     const f = new FormData(e.currentTarget);
     const opened = str(f.get("openedAt"));
     const closed = str(f.get("closedAt"));
@@ -33,8 +42,8 @@ export default function TradeForm({ initial, onSave, onCancel }: {
       id: initial?.id ?? newId(),
       source: initial?.source ?? "manual",
       externalId: initial?.externalId,
-      market: f.get("market") as Market,
-      symbol: String(f.get("symbol")).toUpperCase().trim(),
+      market,
+      symbol: symbol.toUpperCase().trim(),
       side,
       entryPrice: Number(f.get("entryPrice")),
       exitPrice: num(f.get("exitPrice")),
@@ -70,13 +79,32 @@ export default function TradeForm({ initial, onSave, onCancel }: {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <div>
           <label className={label}>Market</label>
-          <select name="market" defaultValue={initial?.market ?? "forex"} className={field}>
-            {MARKETS.map((m) => <option key={m}>{m}</option>)}
-          </select>
+          <div className="flex gap-1">
+            {MARKETS.map((m) => (
+              <button
+                type="button"
+                key={m}
+                onClick={() => setMarket(m)}
+                className={`flex-1 rounded px-2 py-1.5 text-sm capitalize ${market === m ? "bg-zinc-700 text-zinc-50" : "bg-zinc-900 text-zinc-400"}`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
         </div>
         <div>
           <label className={label}>Symbol</label>
-          <input name="symbol" required defaultValue={initial?.symbol} placeholder="EURUSD" className={field} />
+          <SymbolPicker
+            value={symbol}
+            market={market}
+            onChange={(s, m) => {
+              setSymbol(s);
+              setMarket(m);
+              setSymbolError(false);
+            }}
+            className={`${field} ${symbolError ? "border-red-600" : ""}`}
+          />
+          {symbolError && <p className="mt-1 text-xs text-red-400">Pick a pair</p>}
         </div>
         <div>
           <label className={label}>Side</label>

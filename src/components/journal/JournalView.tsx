@@ -246,6 +246,7 @@ export default function JournalView() {
 
       {adding && (
         <TradeForm
+          defaultMarket={book === "crypto" ? "crypto" : "forex"}
           onSave={(t) => {
             update((prev) => [...prev, t]);
             setAdding(false);
