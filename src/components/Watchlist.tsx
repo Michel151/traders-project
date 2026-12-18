@@ -10,7 +10,15 @@ const POLL_MS = 10_000;
 export default function Watchlist({ selected, onSelect }: { selected: Instrument; onSelect: (i: Instrument) => void }) {
   const [group, setGroup] = useState<MarketGroup>(selected.group);
   const [prices, setPrices] = useState<Record<string, Price>>({});
-  const list = useMemo(() => INSTRUMENTS.filter((i) => i.group === group), [group]);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const groupList = useMemo(() => INSTRUMENTS.filter((i) => i.group === group), [group]);
+  const list = useMemo(
+    () => (q ? INSTRUMENTS.filter((i) =>
+            [i.id.replace(/=X$/, ""), i.label].some((t) => t.toUpperCase().replace(/[^A-Z0-9]/g, "").includes(q)),
+          ) : groupList),
+    [q, groupList],
+  );
 
   // Crypto: always streaming (cheap, one socket).
   useEffect(() => {
@@ -23,7 +31,7 @@ export default function Watchlist({ selected, onSelect }: { selected: Instrument
 
   // Yahoo: poll only the group being viewed.
   useEffect(() => {
-    const ids = list.filter((i) => i.source === "yahoo").map((i) => i.id);
+    const ids = groupList.filter((i) => i.source === "yahoo").map((i) => i.id);
     if (!ids.length) return;
     let cancelled = false;
     const poll = async () => {
@@ -46,15 +54,26 @@ export default function Watchlist({ selected, onSelect }: { selected: Instrument
       cancelled = true;
       window.clearInterval(t);
     };
-  }, [list]);
+  }, [groupList]);
 
   return (
     <div>
+      <div className="border-b border-zinc-800 p-2">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search pair or coin…"
+          className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm outline-none focus:border-emerald-600"
+        />
+      </div>
       <div className="flex flex-wrap gap-1 border-b border-zinc-800 p-2">
         {GROUPS.map((g) => (
           <button
             key={g}
-            onClick={() => setGroup(g)}
+            onClick={() => {
+              setGroup(g);
+              setQuery("");
+            }}
             className={`rounded px-2 py-1 text-xs ${g === group ? "bg-zinc-700 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800"}`}
           >
             {g}
@@ -70,6 +89,11 @@ export default function Watchlist({ selected, onSelect }: { selected: Instrument
           </tr>
         </thead>
         <tbody>
+          {list.length === 0 && (
+            <tr>
+              <td colSpan={3} className="px-3 py-6 text-center text-xs text-zinc-500">No match for “{query}”</td>
+            </tr>
+          )}
           {list.map((i) => {
             const p = prices[i.id];
             const up = (p?.changePct ?? 0) >= 0;
