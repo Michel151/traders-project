@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     return Response.json({ error: "symbol and a valid interval are required" }, { status: 400 });
   }
   try {
-    return Response.json(await getCandles(symbol, interval));
+    return Response.json(await getCandles(symbol, interval, req.nextUrl.searchParams.get("lite") === "1"));
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 502 });
   }

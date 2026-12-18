@@ -61,6 +61,8 @@ export function resolveInstrument(id: string | undefined | null): Instrument | u
   const known = INSTRUMENTS.find((i) => i.id === id);
   if (known) return known;
   if (/^[A-Z0-9]{2,}(USDT|USDC|FDUSD|BTC|ETH|BNB|TRY|EUR)$/.test(id)) return crypto(id);
+  // any Yahoo forex pair, e.g. GBPNZD=X
+  if (/^[A-Z]{6}=X$/.test(id)) return yahoo(id, `${id.slice(0, 3)}/${id.slice(3, 6)}`, "Forex");
   return undefined;
 }
 

@@ -63,8 +63,12 @@ function toCandles(r: ChartResult): Candle[] {
   return candles;
 }
 
-export async function getCandles(symbol: string, interval: Interval): Promise<Candle[]> {
-  const plan = PLAN[interval];
+// Shorter history for scans (the screener needs ~200 bars, not years).
+const LITE_RANGE: Partial<Record<Interval, string>> = { "1h": "1mo", "4h": "6mo", "1d": "2y", "1w": "5y" };
+
+export async function getCandles(symbol: string, interval: Interval, lite = false): Promise<Candle[]> {
+  const base = PLAN[interval];
+  const plan = lite && LITE_RANGE[interval] ? { ...base, range: LITE_RANGE[interval]! } : base;
   const candles = toCandles(await chart(symbol, plan.interval, plan.range, 10));
   return plan.group ? aggregate(candles, plan.group) : candles;
 }

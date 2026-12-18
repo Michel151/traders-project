@@ -68,6 +68,12 @@ Requires Node.js 20 or newer.
   if the last sync is older than 30 minutes. Re-syncing never overwrites your notes.
   Note: Binance and Bybit block some server locations (e.g. the US), so run the app on your PC or pick
   an allowed hosting region.
+- **Screener** (`/screener`): scans the top 50/100/200 Binance USDT pairs by volume and 35 forex pairs plus
+  gold and silver on 1h, 4h or 1D candles. Columns: price, 24h and 7d change, 24h volume, relative volume,
+  RSI(14), trend (price vs EMA 20 vs EMA 50), ATR %, distance from the 20-bar high and signal tags.
+  Presets: top gainers/losers, breakouts, breakdowns, oversold, overbought, strong up/down trend, EMA 20/50
+  crosses and volume spikes. Sort any column, search, filter by volume, star a pair into the watchlist, or
+  click a row to open it on the Markets chart at the same timeframe.
 - **Crypto insights** (`/insights`): Fear & Greed gauge and history (alternative.me), US spot Bitcoin and
   Ether ETF flows with per-fund breakdown (TFTC/SoSoValue, Farside), Binance futures positioning (funding,
   open interest vs price, long/short accounts, taker buy/sell), on-chain data (BTC MVRV and active
