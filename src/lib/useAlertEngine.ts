@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { openStream } from "./binance";
-import { INSTRUMENTS } from "./markets";
+import { resolveInstrument } from "./markets";
 import { alertLevel, crossed, type PriceAlert } from "./alerts";
 
 const COOLDOWN_MS = 60_000;
@@ -49,8 +49,8 @@ export function useAlertEngine(
       fired.forEach((a) => fireRef.current(a, cur));
     };
 
-    const crypto = syms.filter((s) => INSTRUMENTS.find((i) => i.id === s)?.source === "binance");
-    const yahoo = syms.filter((s) => INSTRUMENTS.find((i) => i.id === s)?.source === "yahoo");
+    const crypto = syms.filter((s) => resolveInstrument(s)?.source === "binance");
+    const yahoo = syms.filter((s) => resolveInstrument(s)?.source === "yahoo");
     const cleanups: (() => void)[] = [];
 
     if (crypto.length) {

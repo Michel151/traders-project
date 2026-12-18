@@ -13,12 +13,11 @@ export type Instrument = {
   source: DataSource;
 };
 
-const crypto = (s: string): Instrument => ({
-  id: s,
-  label: `${s.replace(/USDT$/, "")}/USDT`,
-  group: "Crypto",
-  source: "binance",
-});
+const QUOTES = ["USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "TRY", "EUR"];
+export const crypto = (s: string): Instrument => {
+  const q = QUOTES.find((x) => s.endsWith(x) && s.length > x.length) ?? "USDT";
+  return { id: s, label: `${s.slice(0, s.length - q.length)}/${q}`, group: "Crypto", source: "binance" };
+};
 const yahoo = (id: string, label: string, group: MarketGroup): Instrument => ({ id, label, group, source: "yahoo" });
 
 export const INSTRUMENTS: Instrument[] = [
@@ -34,6 +33,19 @@ export const INSTRUMENTS: Instrument[] = [
   yahoo("EURJPY=X", "EUR/JPY", "Forex"),
   yahoo("GBPJPY=X", "GBP/JPY", "Forex"),
   yahoo("USDIDR=X", "USD/IDR", "Forex"),
+  yahoo("EURGBP=X", "EUR/GBP", "Forex"),
+  yahoo("EURAUD=X", "EUR/AUD", "Forex"),
+  yahoo("EURCHF=X", "EUR/CHF", "Forex"),
+  yahoo("EURCAD=X", "EUR/CAD", "Forex"),
+  yahoo("GBPAUD=X", "GBP/AUD", "Forex"),
+  yahoo("GBPCHF=X", "GBP/CHF", "Forex"),
+  yahoo("AUDJPY=X", "AUD/JPY", "Forex"),
+  yahoo("CADJPY=X", "CAD/JPY", "Forex"),
+  yahoo("CHFJPY=X", "CHF/JPY", "Forex"),
+  yahoo("NZDJPY=X", "NZD/JPY", "Forex"),
+  yahoo("AUDNZD=X", "AUD/NZD", "Forex"),
+  yahoo("AUDCAD=X", "AUD/CAD", "Forex"),
+  yahoo("USDSGD=X", "USD/SGD", "Forex"),
 
   // Metals are quoted like forex pairs at most brokers (XAUUSD, XAGUSD).
   yahoo("GC=F", "XAU/USD (Gold)", "Forex"),
@@ -42,3 +54,30 @@ export const INSTRUMENTS: Instrument[] = [
 ];
 
 export const GROUPS: MarketGroup[] = ["Crypto", "Forex"];
+
+/** Find an instrument by id. Any Binance spot symbol (e.g. PEPEUSDT) is accepted as crypto. */
+export function resolveInstrument(id: string | undefined | null): Instrument | undefined {
+  if (!id) return undefined;
+  const known = INSTRUMENTS.find((i) => i.id === id);
+  if (known) return known;
+  if (/^[A-Z0-9]{2,}(USDT|USDC|FDUSD|BTC|ETH|BNB|TRY|EUR)$/.test(id)) return crypto(id);
+  return undefined;
+}
+
+// ---- Watchlists ----
+
+export type Watchlist = { id: string; name: string; symbols: string[] };
+const WL_KEY = "tradedesk.watchlists.v1";
+export const DEFAULT_WATCHLISTS: Watchlist[] = [{ id: "fav", name: "Favourites", symbols: ["BTCUSDT", "ETHUSDT", "EURUSD=X", "GC=F"] }];
+
+export function loadWatchlists(): Watchlist[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(WL_KEY) ?? "null");
+    return Array.isArray(v) && v.length ? v : DEFAULT_WATCHLISTS;
+  } catch {
+    return DEFAULT_WATCHLISTS;
+  }
+}
+export function saveWatchlists(w: Watchlist[]) {
+  localStorage.setItem(WL_KEY, JSON.stringify(w));
+}

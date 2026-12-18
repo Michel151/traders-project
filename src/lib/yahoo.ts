@@ -16,7 +16,7 @@ const PLAN: Record<Interval, { interval: string; range: string; group?: number }
 };
 
 type ChartResult = {
-  meta: { regularMarketPrice?: number; chartPreviousClose?: number; previousClose?: number; symbol: string; currency?: string };
+  meta: { regularMarketDayHigh?: number; regularMarketDayLow?: number; regularMarketPrice?: number; chartPreviousClose?: number; previousClose?: number; symbol: string; currency?: string };
   timestamp?: number[];
   indicators: { quote: { open: (number | null)[]; high: (number | null)[]; low: (number | null)[]; close: (number | null)[]; volume: (number | null)[] }[] };
 };
@@ -69,7 +69,7 @@ export async function getCandles(symbol: string, interval: Interval): Promise<Ca
   return plan.group ? aggregate(candles, plan.group) : candles;
 }
 
-export type Quote = { symbol: string; last: number; prevClose: number; changePct: number; currency?: string };
+export type Quote = { symbol: string; last: number; prevClose: number; changePct: number; high?: number; low?: number; currency?: string };
 
 export async function getQuote(symbol: string): Promise<Quote> {
   const r = await chart(symbol, "1d", "5d", 5);
@@ -78,5 +78,13 @@ export async function getQuote(symbol: string): Promise<Quote> {
   // chartPreviousClose for a 5d range is 5 days back, so use the previous daily close instead when available.
   const closes = toCandles(r).map((c) => c.close);
   const prev = closes.length >= 2 ? closes[closes.length - 2] : prevClose;
-  return { symbol, last, prevClose: prev, changePct: prev ? ((last - prev) / prev) * 100 : 0, currency: r.meta.currency };
+  return {
+    symbol,
+    last,
+    prevClose: prev,
+    changePct: prev ? ((last - prev) / prev) * 100 : 0,
+    high: r.meta.regularMarketDayHigh,
+    low: r.meta.regularMarketDayLow,
+    currency: r.meta.currency,
+  };
 }

@@ -21,6 +21,12 @@ Requires Node.js 20 or newer.
   - Forex majors and crosses, XAU/USD, XAG/USD and DXY: Yahoo Finance's free chart data through `/api/yahoo/*`, refreshed every 10 to 15 seconds. Unofficial and may be delayed;
     fine for personal use, replace with a licensed provider before selling the platform.
   - No API keys needed for either.
+  - Chart types (candles, hollow, Heikin Ashi, bars, line, area), time zone picker, PNG snapshot, fullscreen,
+    and older crypto history loads as you scroll left.
+- **Watchlists**: Favourites plus your own lists (rename, delete), search across every Binance USDT/USDC pair and
+  forex, sortable columns, and a symbol panel with 24h range and volume.
+- **Multi-chart**: 1, 2 (side by side or stacked) or 4 charts, each with its own symbol, timeframe and indicators;
+  optional crosshair and timeframe sync. The watchlist changes the active (outlined) chart.
 - **Indicators** (TradingView-style): EMA, SMA, WMA, Bollinger, RSI, MACD, Stochastic, ATR; searchable picker,
   multiple instances, hide/show, settings (inputs + colours), collapsible legend.
 - **Drawing tools** (TradingView-style): grouped left toolbar with flyout menus that remember the last tool.

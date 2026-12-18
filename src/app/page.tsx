@@ -4,63 +4,117 @@ import { useCallback, useEffect, useState } from "react";
 import AlertDialog, { type AlertDraft } from "@/components/AlertDialog";
 import AlertsPanel from "@/components/AlertsPanel";
 import PriceChart from "@/components/PriceChart";
+import SymbolDetails from "@/components/SymbolDetails";
 import Watchlist from "@/components/Watchlist";
 import { BellIcon, XIcon } from "@/components/icons";
 import { INTERVALS, formatPrice, type Interval } from "@/lib/binance";
 import { conditionText, loadAlerts, saveAlerts, type PriceAlert } from "@/lib/alerts";
 import { loadDrawings, saveDrawings, type Drawing } from "@/lib/drawings";
 import { DEFAULT_INDICATORS, INDICATOR_DEFS, type IndicatorInstance } from "@/lib/indicators";
-import { INSTRUMENTS, type Instrument } from "@/lib/markets";
+import { DEFAULT_WATCHLISTS, INSTRUMENTS, loadWatchlists, resolveInstrument, saveWatchlists, type Instrument, type Watchlist as WL } from "@/lib/markets";
 import { playAlertSound, useAlertEngine } from "@/lib/useAlertEngine";
 
-const KEY = "tradedesk.markets.v2";
+const KEY = "tradedesk.markets.v3";
+const OLD_KEY = "tradedesk.markets.v2";
 
-type Saved = { symbol: string; interval: Interval; indicators: IndicatorInstance[] };
+type Layout = "1" | "2h" | "2v" | "4";
+type ChartState = { symbol: string; interval: Interval; indicators: IndicatorInstance[] };
+type Saved = { layout: Layout; active: number; charts: ChartState[]; syncCrosshair: boolean; syncInterval: boolean };
 type Toast = { id: string; title: string; body: string };
 
-function loadSaved(): Partial<Saved> {
-  try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "{}");
-  } catch {
-    return {};
-  }
+const COUNT: Record<Layout, number> = { "1": 1, "2h": 2, "2v": 2, "4": 4 };
+const GRID: Record<Layout, string> = { "1": "grid-cols-1", "2h": "grid-cols-2", "2v": "grid-rows-2", "4": "grid-cols-2 grid-rows-2" };
+const DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "EURUSD=X", "GC=F"];
+
+const cleanIndicators = (x: unknown): IndicatorInstance[] =>
+  Array.isArray(x) ? x.filter((i) => INDICATOR_DEFS.some((d) => d.type === i?.type)) : DEFAULT_INDICATORS;
+
+function defaultState(): Saved {
+  return {
+    layout: "1",
+    active: 0,
+    charts: DEFAULT_SYMBOLS.map((symbol) => ({ symbol, interval: "1h", indicators: DEFAULT_INDICATORS })),
+    syncCrosshair: true,
+    syncInterval: false,
+  };
 }
 
+function loadSaved(): Saved {
+  const base = defaultState();
+  try {
+    const v3 = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    if (v3?.charts) {
+      return {
+        ...base,
+        ...v3,
+        charts: base.charts.map((c, i) => {
+          const s = v3.charts[i];
+          if (!s) return c;
+          return {
+            symbol: resolveInstrument(s.symbol)?.id ?? c.symbol,
+            interval: INTERVALS.includes(s.interval) ? s.interval : c.interval,
+            indicators: cleanIndicators(s.indicators),
+          };
+        }),
+      };
+    }
+    const v2 = JSON.parse(localStorage.getItem(OLD_KEY) ?? "null");
+    if (v2) {
+      base.charts[0] = {
+        symbol: resolveInstrument(v2.symbol)?.id ?? "BTCUSDT",
+        interval: INTERVALS.includes(v2.interval) ? v2.interval : "1h",
+        indicators: cleanIndicators(v2.indicators),
+      };
+    }
+  } catch {
+    // fall back to defaults
+  }
+  return base;
+}
+
+const LayoutIcon = ({ l }: { l: Layout }) => (
+  <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" strokeWidth="1.3">
+    <rect x="0.5" y="0.5" width="15" height="11" rx="1" />
+    {l === "2h" && <path d="M8 0.5v11" />}
+    {l === "2v" && <path d="M0.5 6h15" />}
+    {l === "4" && <path d="M8 0.5v11M0.5 6h15" />}
+  </svg>
+);
+
 export default function MarketsPage() {
-  const [instrument, setInstrument] = useState<Instrument>(INSTRUMENTS[0]);
-  const [interval, setInterval] = useState<Interval>("1h");
-  const [indicators, setIndicators] = useState<IndicatorInstance[]>(DEFAULT_INDICATORS);
+  const [state, setState] = useState<Saved>(defaultState);
   const [drawings, setDrawings] = useState<Record<string, Drawing[]>>({});
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
+  const [lists, setLists] = useState<WL[]>(DEFAULT_WATCHLISTS);
   const [alertDraft, setAlertDraft] = useState<AlertDraft | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [tab, setTab] = useState<"watchlist" | "alerts">("watchlist");
   const [ready, setReady] = useState(false);
+  const [cross, setCross] = useState<{ from: number; time: number | null }>({ from: -1, time: null });
 
-  // Restore the last layout after mount (localStorage is browser-only).
+  // Restore after mount (localStorage is browser-only).
   useEffect(() => {
-    const s = loadSaved();
-    const inst = INSTRUMENTS.find((i) => i.id === s.symbol);
     /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from localStorage */
-    if (inst) setInstrument(inst);
-    if (s.interval && INTERVALS.includes(s.interval)) setInterval(s.interval);
-    if (Array.isArray(s.indicators)) setIndicators(s.indicators.filter((i) => INDICATOR_DEFS.some((d) => d.type === i.type)));
+    setState(loadSaved());
     setDrawings(loadDrawings());
     setAlerts(loadAlerts());
+    setLists(loadWatchlists());
     setReady(true);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
-    localStorage.setItem(KEY, JSON.stringify({ symbol: instrument.id, interval, indicators } satisfies Saved));
-  }, [ready, instrument, interval, indicators]);
+    if (ready) localStorage.setItem(KEY, JSON.stringify(state));
+  }, [ready, state]);
   useEffect(() => {
     if (ready) saveDrawings(drawings);
   }, [ready, drawings]);
   useEffect(() => {
     if (ready) saveAlerts(alerts);
   }, [ready, alerts]);
+  useEffect(() => {
+    if (ready) saveWatchlists(lists);
+  }, [ready, lists]);
 
   const onFire = useCallback((a: PriceAlert, price: number) => {
     const title = `${a.label} ${conditionText[a.condition].toLowerCase()} ${a.price !== undefined ? formatPrice(a.price) : "your line"}`;
@@ -75,32 +129,83 @@ export default function MarketsPage() {
   }, []);
   useAlertEngine(alerts, setAlerts, onFire);
 
-  const symbolDrawings = drawings[instrument.id] ?? [];
-  const setSymbolDrawings = useCallback(
-    (d: Drawing[]) => setDrawings((all) => ({ ...all, [instrument.id]: d })),
-    [instrument.id],
-  );
+  const count = COUNT[state.layout];
+  const active = Math.min(state.active, count - 1);
+  const activeInstrument = resolveInstrument(state.charts[active].symbol) ?? INSTRUMENTS[0];
+
+  const updateChart = (i: number, patch: Partial<ChartState>) =>
+    setState((s) => ({
+      ...s,
+      charts: s.charts.map((c, j) => {
+        if (j === i) return { ...c, ...patch };
+        if (patch.interval && s.syncInterval) return { ...c, interval: patch.interval };
+        return c;
+      }),
+    }));
+  const selectSymbol = (inst: Instrument) => updateChart(active, { symbol: inst.id });
+
+  const setSymbolDrawings = useCallback((symbol: string, d: Drawing[]) => setDrawings((all) => ({ ...all, [symbol]: d })), []);
   const activeAlerts = alerts.filter((a) => a.status === "active").length;
 
   return (
-    <main className="mx-auto grid w-full max-w-[1600px] flex-1 gap-4 p-4 lg:grid-cols-[1fr_340px]">
-      <section className="h-[80vh] min-h-[520px] overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
-        {ready && (
-          <PriceChart
-            instrument={instrument}
-            interval={interval}
-            onIntervalChange={setInterval}
-            indicators={indicators}
-            onIndicatorsChange={setIndicators}
-            drawings={symbolDrawings}
-            onDrawingsChange={setSymbolDrawings}
-            alerts={alerts.filter((a) => a.symbol === instrument.id)}
-            onNewAlert={setAlertDraft}
-            onAlertsChange={setAlerts}
-          />
-        )}
+    <main className="mx-auto grid w-full max-w-[1800px] flex-1 gap-4 p-4 lg:grid-cols-[1fr_340px]">
+      <section className="flex h-[82vh] min-h-[560px] flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+        <div className="flex items-center gap-1 border-b border-zinc-800 px-2 py-1 text-xs text-zinc-400">
+          <span className="mr-1">Layout</span>
+          {(["1", "2h", "2v", "4"] as Layout[]).map((l) => (
+            <button
+              key={l}
+              title={{ "1": "One chart", "2h": "Two charts side by side", "2v": "Two charts stacked", "4": "Four charts" }[l]}
+              onClick={() => setState((s) => ({ ...s, layout: l }))}
+              className={`rounded p-1.5 ${state.layout === l ? "bg-zinc-700 text-zinc-50" : "hover:bg-zinc-800"}`}
+            >
+              <LayoutIcon l={l} />
+            </button>
+          ))}
+          {count > 1 && (
+            <>
+              <span className="mx-2 h-4 w-px bg-zinc-800" />
+              <label className="flex cursor-pointer items-center gap-1">
+                <input type="checkbox" checked={state.syncCrosshair} onChange={(e) => setState((s) => ({ ...s, syncCrosshair: e.target.checked }))} className="accent-emerald-500" />
+                Sync crosshair
+              </label>
+              <label className="ml-3 flex cursor-pointer items-center gap-1">
+                <input type="checkbox" checked={state.syncInterval} onChange={(e) => setState((s) => ({ ...s, syncInterval: e.target.checked }))} className="accent-emerald-500" />
+                Sync timeframe
+              </label>
+              <span className="ml-auto text-zinc-500">Click a chart to make it active; the watchlist changes the active chart.</span>
+            </>
+          )}
+        </div>
+        <div className={`grid min-h-0 flex-1 gap-px bg-zinc-800 ${GRID[state.layout]}`}>
+          {ready &&
+            state.charts.slice(0, count).map((c, i) => {
+              const inst = resolveInstrument(c.symbol) ?? INSTRUMENTS[0];
+              return (
+                <div key={i} className={`relative min-h-0 min-w-0 bg-zinc-950 ${count > 1 && i === active ? "outline outline-1 -outline-offset-1 outline-emerald-600" : ""}`}>
+                  <PriceChart
+                    instrument={inst}
+                    interval={c.interval}
+                    onIntervalChange={(iv) => updateChart(i, { interval: iv })}
+                    indicators={c.indicators}
+                    onIndicatorsChange={(ind) => updateChart(i, { indicators: ind })}
+                    drawings={drawings[inst.id] ?? []}
+                    onDrawingsChange={(d) => setSymbolDrawings(inst.id, d)}
+                    alerts={alerts.filter((a) => a.symbol === inst.id)}
+                    onNewAlert={setAlertDraft}
+                    onAlertsChange={setAlerts}
+                    active={i === active}
+                    onActivate={() => i !== state.active && setState((s) => ({ ...s, active: i }))}
+                    compact={count > 1}
+                    syncTime={state.syncCrosshair && count > 1 && cross.from !== i ? cross.time : null}
+                    onCrosshairTime={count > 1 ? (t) => setCross({ from: i, time: t }) : undefined}
+                  />
+                </div>
+              );
+            })}
+        </div>
       </section>
-      <aside className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+      <aside className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
         <div className="flex border-b border-zinc-800 text-sm">
           {(["watchlist", "alerts"] as const).map((t) => (
             <button
@@ -116,23 +221,24 @@ export default function MarketsPage() {
             </button>
           ))}
         </div>
-        {tab === "watchlist" ? (
-          <>
-            <Watchlist selected={instrument} onSelect={setInstrument} />
-            <p className="border-t border-zinc-900 px-3 py-2 text-[11px] text-zinc-600">
-              Crypto is live (Binance). Forex refreshes every 10 to 15 seconds and may be delayed.
-            </p>
-          </>
-        ) : (
-          <AlertsPanel
-            alerts={alerts}
-            onChange={setAlerts}
-            onOpen={(s) => {
-              const inst = INSTRUMENTS.find((i) => i.id === s);
-              if (inst) setInstrument(inst);
-            }}
-          />
-        )}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {tab === "watchlist" ? (
+            <Watchlist selected={activeInstrument} onSelect={selectSymbol} lists={lists} onListsChange={setLists} />
+          ) : (
+            <AlertsPanel
+              alerts={alerts}
+              onChange={setAlerts}
+              onOpen={(s) => {
+                const inst = resolveInstrument(s);
+                if (inst) selectSymbol(inst);
+              }}
+            />
+          )}
+        </div>
+        <SymbolDetails instrument={activeInstrument} />
+        <p className="border-t border-zinc-900 px-3 py-2 text-[11px] text-zinc-600">
+          Crypto is live (Binance). Forex refreshes every 10 to 15 seconds and may be delayed.
+        </p>
       </aside>
 
       {alertDraft && (

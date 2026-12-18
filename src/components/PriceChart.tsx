@@ -87,6 +87,11 @@ export default function PriceChart({
   alerts,
   onNewAlert,
   onAlertsChange,
+  active = true,
+  onActivate,
+  syncTime = null,
+  onCrosshairTime,
+  compact = false,
 }: {
   instrument: Instrument;
   interval: Interval;
@@ -98,7 +103,16 @@ export default function PriceChart({
   alerts: PriceAlert[]; // alerts for this symbol
   onNewAlert: (d: AlertDraft) => void;
   onAlertsChange: (fn: (all: PriceAlert[]) => PriceAlert[]) => void;
+  active?: boolean; // keyboard shortcuts only act on the active chart in a multi-chart layout
+  onActivate?: () => void;
+  syncTime?: number | null; // crosshair time pushed from another chart
+  onCrosshairTime?: (t: number | null) => void;
+  compact?: boolean; // smaller header for multi-chart layouts
 }) {
+  const onCrosshairRef = useRef(onCrosshairTime);
+  useEffect(() => {
+    onCrosshairRef.current = onCrosshairTime;
+  });
   const { id: symbol, source } = instrument;
   const wrap = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -247,6 +261,8 @@ export default function PriceChart({
       if (p.time === undefined) setHoverIdx(null);
       else setHoverIdx(data.current.findIndex((x) => x.time === p.time));
       measurePanes();
+      // only real mouse moves are broadcast (programmatic crosshair moves would echo back)
+      if (p.sourceEvent) onCrosshairRef.current?.(typeof p.time === "number" ? p.time : null);
     };
     c.subscribeCrosshairMove(onMove);
     chart.current = c;
@@ -434,6 +450,27 @@ export default function PriceChart({
     });
   }, [prefs.tz, api]);
 
+  // Crosshair pushed from another chart: show it at the nearest candle at or before that time.
+  useEffect(() => {
+    const c = chart.current;
+    const cs = candleSeries.current;
+    if (!c || !cs) return;
+    if (syncTime === null) {
+      c.clearCrosshairPosition();
+      return;
+    }
+    const d = data.current;
+    let lo = 0;
+    let hi = d.length - 1;
+    if (hi < 0 || syncTime < d[0].time) return;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (d[mid].time <= syncTime) lo = mid;
+      else hi = mid - 1;
+    }
+    c.setCrosshairPosition(d[lo].close, d[lo].time as UTCTimestamp, cs);
+  }, [syncTime]);
+
   async function snapshot() {
     const c = chart.current;
     if (!c) return;
@@ -493,7 +530,7 @@ export default function PriceChart({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!e.altKey || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+      if (!active || !e.altKey || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
       const k = (e.shiftKey ? "Shift+" : "") + e.key.toUpperCase();
       if (k === "A") {
         e.preventDefault();
@@ -508,7 +545,7 @@ export default function PriceChart({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [newPriceAlert]);
+  }, [newPriceAlert, active]);
 
   /** Drawing changes go through here so they can be undone. A drag is one undo step. */
   const changeDrawings = useCallback(
@@ -541,7 +578,7 @@ export default function PriceChart({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !(e.ctrlKey || e.metaKey)) return;
+      if (!active || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       if (k === "z" && !e.shiftKey) {
         e.preventDefault();
@@ -553,7 +590,7 @@ export default function PriceChart({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo]);
+  }, [undo, redo, active]);
 
   function onWrapMove(e: React.MouseEvent) {
     if (!api || plusMenu) return;
@@ -635,18 +672,31 @@ export default function PriceChart({
   };
 
   return (
-    <div ref={root} className="flex h-full flex-col bg-zinc-950">
-      <div className="flex flex-wrap items-center gap-1 border-b border-zinc-800 px-3 py-2">
-        <span className="mr-3 font-semibold">{instrument.label}</span>
-        {INTERVALS.map((i) => (
-          <button
-            key={i}
-            onClick={() => onIntervalChange(i)}
-            className={`rounded px-2 py-0.5 text-xs ${i === interval ? "bg-zinc-700 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800"}`}
+    <div ref={root} className="flex h-full flex-col bg-zinc-950" onPointerDownCapture={() => onActivate?.()} onMouseLeave={() => onCrosshairRef.current?.(null)}>
+      <div className={`flex items-center gap-1 border-b border-zinc-800 px-3 ${compact ? "flex-nowrap overflow-hidden py-1" : "flex-wrap py-2"}`}>
+        <span className={`mr-2 shrink-0 font-semibold ${compact ? "text-sm" : ""}`}>{instrument.label}</span>
+        {compact ? (
+          <select
+            title="Timeframe"
+            value={interval}
+            onChange={(e) => onIntervalChange(e.target.value as Interval)}
+            className="rounded bg-zinc-800 px-1 py-0.5 text-xs outline-none"
           >
-            {i}
-          </button>
-        ))}
+            {INTERVALS.map((i) => (
+              <option key={i} value={i}>{i}</option>
+            ))}
+          </select>
+        ) : (
+          INTERVALS.map((i) => (
+            <button
+              key={i}
+              onClick={() => onIntervalChange(i)}
+              className={`rounded px-2 py-0.5 text-xs ${i === interval ? "bg-zinc-700 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800"}`}
+            >
+              {i}
+            </button>
+          ))
+        )}
         <span className="mx-1 h-4 w-px bg-zinc-800" />
         <select
           title="Chart type"
@@ -678,9 +728,13 @@ export default function PriceChart({
             snaps angle · Esc to cancel
           </span>
         )}
-        <div className="ml-auto flex items-center gap-1">
-          {historyNote && <span className="text-[11px] text-zinc-500">{historyNote}</span>}
-          {source === "yahoo" && <span className="text-[11px] text-zinc-500">Refreshes every 15s</span>}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {historyNote && !compact && <span className="text-[11px] text-zinc-500">{historyNote}</span>}
+          {source === "yahoo" && (
+            <span title="Forex data refreshes every 15 seconds" className="whitespace-nowrap text-[11px] text-zinc-500">
+              {compact ? "15s" : "Refreshes every 15s"}
+            </span>
+          )}
           {source === "binance" && (
             <span className="flex items-center gap-1 text-[11px] text-emerald-500">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -760,6 +814,7 @@ export default function PriceChart({
           alertLines={alerts.filter((a) => a.status === "active" && a.price !== undefined)}
           onAlertMove={(id, price) => onAlertsChange((all) => all.map((a) => (a.id === id ? { ...a, price } : a)))}
           tz={prefs.tz}
+          active={active}
           onAlertRemove={(id) => onAlertsChange((all) => all.filter((a) => a.id !== id))}
         />
 

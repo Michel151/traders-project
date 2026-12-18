@@ -83,6 +83,7 @@ export default function DrawingLayer({
   onAlertMove,
   onAlertRemove,
   tz = "local",
+  active = true,
 }: {
   chart: IChartApi | null;
   series: ISeriesApi<"Candlestick"> | null;
@@ -104,6 +105,7 @@ export default function DrawingLayer({
   onAlertMove: (id: string, price: number) => void;
   onAlertRemove: (id: string) => void;
   tz?: string;
+  active?: boolean;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0, axisTop: 0 });
@@ -340,7 +342,7 @@ export default function DrawingLayer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return;
+      if (!active || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return;
       if (e.key === "Escape") {
         if (draft && draft.type !== "brush" && stage > 1 && totalPoints(draft.type) === 3) {
           // finish a 3-point tool early is not meaningful; cancel it
