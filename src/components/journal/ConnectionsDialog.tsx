@@ -36,6 +36,17 @@ export default function ConnectionsDialog({
   const [apiSecret, setApiSecret] = useState("");
   const [symbols, setSymbols] = useState("");
   const [readOnlyOk, setReadOnlyOk] = useState(false);
+  const [checks, setChecks] = useState<{ name: string; ok: boolean; message: string }[] | "loading" | null>(null);
+
+  async function testConnection() {
+    setChecks("loading");
+    try {
+      const res = await fetch("/api/sync", { cache: "no-store" });
+      setChecks((await res.json()).checks);
+    } catch {
+      setChecks([{ name: "TradeDesk server", ok: false, message: "The app's own server did not answer. Is npm run dev still running?" }]);
+    }
+  }
 
   function add(e: React.FormEvent) {
     e.preventDefault();
@@ -175,6 +186,26 @@ export default function ConnectionsDialog({
               </div>
             </form>
           )}
+          <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+            <div className="flex items-center gap-2">
+              <span className="text-sm">Sync not working?</span>
+              <button onClick={testConnection} disabled={checks === "loading"} className="ml-auto rounded border border-zinc-700 px-3 py-1 text-sm hover:bg-zinc-800 disabled:opacity-50">
+                {checks === "loading" ? "Testing…" : "Test connection"}
+              </button>
+            </div>
+            {Array.isArray(checks) && (
+              <ul className="mt-2 space-y-1.5 text-xs">
+                {checks.map((c) => (
+                  <li key={c.name} className="flex gap-2">
+                    <span className={c.ok ? "text-emerald-400" : "text-red-400"}>{c.ok ? "✓" : "✗"}</span>
+                    <span>
+                      <span className="text-zinc-200">{c.name}</span>: <span className="text-zinc-400">{c.message}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <p className="text-xs text-zinc-500">
             MT4 / MT5: use the free exporter in <code className="text-zinc-400">integrations/</code> and <b>Import CSV</b>. Synced trades are matched by id, so
             syncing again only adds new trades and never overwrites your notes.

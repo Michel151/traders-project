@@ -1,9 +1,14 @@
 // POST /api/sync  { exchange: "binance-futures" | "bybit", apiKey, apiSecret, sinceMs?, symbols? }
 // Read-only: fetches closed trades from the exchange with the user's key. Keys are used for this
 // request only; they are not stored or logged on the server.
-import { ExchangeError, syncBinanceFutures, syncBybit } from "@/lib/sync/exchanges";
+import { ExchangeError, diagnose, syncBinanceFutures, syncBybit } from "@/lib/sync/exchanges";
 
 export const maxDuration = 60;
+
+/** GET /api/sync: can this server reach the exchanges? */
+export async function GET() {
+  return Response.json({ checks: await diagnose() });
+}
 
 export async function POST(req: Request) {
   let body: { exchange?: string; apiKey?: string; apiSecret?: string; sinceMs?: number; symbols?: string[] };
@@ -27,6 +32,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "Unknown exchange." }, { status: 400 });
   } catch (e) {
     if (e instanceof ExchangeError) return Response.json({ error: e.message }, { status: e.status });
-    return Response.json({ error: "Could not reach the exchange. Check your internet connection and try again." }, { status: 502 });
+    console.error("[sync] unexpected error:", e instanceof Error ? e.message : e);
+    return Response.json({ error: `Sync failed: ${e instanceof Error ? e.message : String(e)}` }, { status: 500 });
   }
 }

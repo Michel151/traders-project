@@ -19,6 +19,55 @@ export class ExchangeError extends Error {
   }
 }
 
+/** Explain a low-level network failure (DNS block, reset, timeout, TLS) in plain words. */
+export function explainNetworkError(e: unknown, host: string): string {
+  const err = e as { cause?: { code?: string; message?: string }; code?: string; message?: string; name?: string };
+  const code = err?.cause?.code ?? err?.code ?? "";
+  const detail = err?.cause?.message ?? err?.message ?? String(e);
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN")
+    return `Your computer could not find ${host} (DNS: ${code}). Your internet provider may be blocking it. Try changing your Windows DNS to 1.1.1.1 or 8.8.8.8, or turn on a VPN for the whole PC, then sync again.`;
+  if (code === "ECONNRESET" || code === "ECONNREFUSED" || code === "EPIPE")
+    return `The connection to ${host} was cut (${code}). This usually means the internet provider or a firewall blocks it. Try a VPN for the whole PC (not only a browser extension) or another network, then sync again.`;
+  if (code === "UND_ERR_CONNECT_TIMEOUT" || code === "ETIMEDOUT" || err?.name === "TimeoutError")
+    return `Connecting to ${host} timed out (${code || "timeout"}). The site may be blocked on this network. Try a VPN for the whole PC or another network.`;
+  if (/certificate|self.signed|CERT_|SSL|TLS/i.test(code + detail))
+    return `The secure connection to ${host} was intercepted (${code || "TLS error"}). Your provider or antivirus may be redirecting it. Try a VPN or another network.`;
+  return `Could not reach ${host}: ${code || detail}.`;
+}
+
+async function netFetch(url: string, init: RequestInit): Promise<Response> {
+  const host = new URL(url).host;
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+  } catch (e) {
+    throw new ExchangeError(explainNetworkError(e, host), 502);
+  }
+}
+
+/** Quick reachability check of the exchange hosts from this server (no keys needed). */
+export async function diagnose() {
+  const targets = [
+    { name: "Binance Futures API", url: "https://fapi.binance.com/fapi/v1/time" },
+    { name: "Binance public data (charts)", url: "https://data-api.binance.vision/api/v3/time" },
+    { name: "Bybit API", url: "https://api.bybit.com/v5/market/time" },
+    { name: "Bybit API (backup host)", url: "https://api.bytick.com/v5/market/time" },
+  ];
+  return Promise.all(
+    targets.map(async (t) => {
+      const started = Date.now();
+      try {
+        const res = await fetch(t.url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+        const ms = Date.now() - started;
+        if (res.status === 451 || res.status === 403)
+          return { ...t, ok: false, message: `HTTP ${res.status}: the exchange refuses this location. Use a VPN set to another country, or run the app elsewhere.` };
+        return { ...t, ok: res.ok, message: res.ok ? `OK (${ms} ms)` : `HTTP ${res.status}` };
+      } catch (e) {
+        return { ...t, ok: false, message: explainNetworkError(e, new URL(t.url).host) };
+      }
+    }),
+  );
+}
+
 // ---------------- Binance USDⓈ-M Futures ----------------
 
 const BINANCE_FAPI = "https://fapi.binance.com";
@@ -26,7 +75,7 @@ const BINANCE_FAPI = "https://fapi.binance.com";
 async function binanceGet<T>(path: string, params: Record<string, string | number>, key: string, secret: string): Promise<T> {
   const qs = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), recvWindow: "10000", timestamp: String(Date.now()) });
   const sig = createHmac("sha256", secret).update(qs.toString()).digest("hex");
-  const res = await fetch(`${BINANCE_FAPI}${path}?${qs}&signature=${sig}`, { headers: { "X-MBX-APIKEY": key }, cache: "no-store" });
+  const res = await netFetch(`${BINANCE_FAPI}${path}?${qs}&signature=${sig}`, { headers: { "X-MBX-APIKEY": key }, cache: "no-store" });
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = body?.msg ?? `HTTP ${res.status}`;
@@ -98,7 +147,8 @@ export async function syncBinanceFutures({ apiKey, apiSecret, sinceMs, symbols }
 
 // ---------------- Bybit (USDT/USDC perpetuals, v5) ----------------
 
-const BYBIT = "https://api.bybit.com";
+// api.bytick.com is Bybit's official backup host for networks where api.bybit.com is blocked
+const BYBIT_HOSTS = ["https://api.bybit.com", "https://api.bytick.com"];
 
 type BybitClosed = {
   symbol: string;
@@ -119,10 +169,18 @@ async function bybitGet<T>(path: string, params: Record<string, string | number>
   const ts = String(Date.now());
   const recv = "10000";
   const sign = createHmac("sha256", secret).update(ts + key + recv + qs).digest("hex");
-  const res = await fetch(`${BYBIT}${path}?${qs}`, {
-    headers: { "X-BAPI-API-KEY": key, "X-BAPI-TIMESTAMP": ts, "X-BAPI-RECV-WINDOW": recv, "X-BAPI-SIGN": sign },
-    cache: "no-store",
-  });
+  const init = { headers: { "X-BAPI-API-KEY": key, "X-BAPI-TIMESTAMP": ts, "X-BAPI-RECV-WINDOW": recv, "X-BAPI-SIGN": sign }, cache: "no-store" as const };
+  let res: Response | null = null;
+  let lastErr: unknown = null;
+  for (const host of BYBIT_HOSTS) {
+    try {
+      res = await netFetch(`${host}${path}?${qs}`, init);
+      break;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!res) throw lastErr;
   const body = await res.json().catch(() => null);
   if (res.status === 403) throw new ExchangeError("Bybit refused this server's location (HTTP 403). Run the app on your own PC, or host it in an allowed region.", 403);
   if (!res.ok || !body || body.retCode !== 0) {
