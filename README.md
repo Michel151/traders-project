@@ -68,6 +68,14 @@ Requires Node.js 20 or newer.
   if the last sync is older than 30 minutes. Re-syncing never overwrites your notes.
   Note: Binance and Bybit block some server locations (e.g. the US), so run the app on your PC or pick
   an allowed hosting region.
+- **Crypto insights** (`/insights`): Fear & Greed gauge and history (alternative.me), US spot Bitcoin and
+  Ether ETF flows with per-fund breakdown (TFTC/SoSoValue, Farside), Binance futures positioning (funding,
+  open interest vs price, long/short accounts, taker buy/sell), on-chain data (BTC MVRV and active
+  addresses from Coin Metrics Community, hashrate, fees, mempool and difficulty from mempool.space),
+  market cap and dominance (CoinGecko) and stablecoin supply (DefiLlama). A rules-based "Market read"
+  turns these into plain-language signals. All sources are free with no keys; they are cached on the
+  server (5 to 30 minutes). Coin Metrics Community data is licensed for non-commercial use only, so swap it
+  for a paid feed before selling the app.
 - **Journal import**: CSV import with duplicate detection, plus free MT4/MT5 Expert Advisors that export
   closed trades automatically. See [integrations/README.md](integrations/README.md).
 

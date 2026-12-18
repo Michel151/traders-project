@@ -43,7 +43,7 @@ const useSecureDns = new Set<string>();
  * fetch with a fallback for blocked networks: if the normal connection fails the way DNS blocking does
  * (e.g. ERR_TLS_CERT_ALTNAME_INVALID from an ISP block page), retry through secure DNS.
  */
-async function netFetch(url: string, init: { headers?: Record<string, string>; cache?: RequestCache }, timeoutMs = 20_000): Promise<Response> {
+export async function netFetch(url: string, init: { headers?: Record<string, string>; cache?: RequestCache }, timeoutMs = 20_000): Promise<Response> {
   const host = new URL(url).host;
   if (!useSecureDns.has(host)) {
     try {
