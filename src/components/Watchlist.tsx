@@ -1,57 +1,94 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { formatPrice, openStream, parseMiniTicker, type Ticker } from "@/lib/binance";
+import { useEffect, useMemo, useState } from "react";
+import { formatPrice, openStream, parseMiniTicker } from "@/lib/binance";
+import { GROUPS, INSTRUMENTS, type Instrument, type MarketGroup } from "@/lib/markets";
 
-export default function Watchlist({
-  symbols,
-  selected,
-  onSelect,
-}: {
-  symbols: string[];
-  selected: string;
-  onSelect: (s: string) => void;
-}) {
-  const [tickers, setTickers] = useState<Record<string, Ticker>>({});
+type Price = { last: number; changePct: number };
+const POLL_MS = 10_000;
 
+export default function Watchlist({ selected, onSelect }: { selected: Instrument; onSelect: (i: Instrument) => void }) {
+  const [group, setGroup] = useState<MarketGroup>(selected.group);
+  const [prices, setPrices] = useState<Record<string, Price>>({});
+  const list = useMemo(() => INSTRUMENTS.filter((i) => i.group === group), [group]);
+
+  // Crypto: always streaming (cheap, one socket).
   useEffect(() => {
-    const streams = symbols.map((s) => `${s.toLowerCase()}@miniTicker`);
+    const streams = INSTRUMENTS.filter((i) => i.source === "binance").map((i) => `${i.id.toLowerCase()}@miniTicker`);
     return openStream(streams, ({ data }) => {
       const t = parseMiniTicker(data);
-      setTickers((prev) => ({ ...prev, [t.symbol]: t }));
+      setPrices((p) => ({ ...p, [t.symbol]: { last: t.last, changePct: t.changePct } }));
     });
-  }, [symbols]);
+  }, []);
+
+  // Yahoo: poll only the group being viewed.
+  useEffect(() => {
+    const ids = list.filter((i) => i.source === "yahoo").map((i) => i.id);
+    if (!ids.length) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/yahoo/quotes?symbols=${encodeURIComponent(ids.join(","))}`);
+        const quotes = (await res.json()) as { symbol: string; last: number; changePct: number }[];
+        if (cancelled) return;
+        setPrices((p) => {
+          const next = { ...p };
+          for (const q of quotes) next[q.symbol] = { last: q.last, changePct: q.changePct };
+          return next;
+        });
+      } catch {
+        // retry on next tick
+      }
+    };
+    poll();
+    const t = window.setInterval(poll, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [list]);
 
   return (
-    <table className="w-full text-sm">
-      <thead className="text-xs text-zinc-500">
-        <tr>
-          <th className="px-3 py-2 text-left font-normal">Symbol</th>
-          <th className="px-3 py-2 text-right font-normal">Last</th>
-          <th className="px-3 py-2 text-right font-normal">24h</th>
-        </tr>
-      </thead>
-      <tbody>
-        {symbols.map((s) => {
-          const t = tickers[s];
-          const up = (t?.changePct ?? 0) >= 0;
-          return (
-            <tr
-              key={s}
-              onClick={() => onSelect(s)}
-              className={`cursor-pointer border-t border-zinc-900 hover:bg-zinc-900 ${
-                s === selected ? "bg-zinc-900" : ""
-              }`}
-            >
-              <td className="px-3 py-2 font-medium">{s.replace("USDT", "")}<span className="text-zinc-500">/USDT</span></td>
-              <td className="px-3 py-2 text-right font-mono tabular-nums">{t ? formatPrice(t.last) : "…"}</td>
-              <td className={`px-3 py-2 text-right font-mono tabular-nums ${up ? "text-emerald-400" : "text-red-400"}`}>
-                {t ? `${up ? "+" : ""}${t.changePct.toFixed(2)}%` : ""}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <div>
+      <div className="flex flex-wrap gap-1 border-b border-zinc-800 p-2">
+        {GROUPS.map((g) => (
+          <button
+            key={g}
+            onClick={() => setGroup(g)}
+            className={`rounded px-2 py-1 text-xs ${g === group ? "bg-zinc-700 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800"}`}
+          >
+            {g}
+          </button>
+        ))}
+      </div>
+      <table className="w-full text-sm">
+        <thead className="text-xs text-zinc-500">
+          <tr>
+            <th className="px-3 py-2 text-left font-normal">Symbol</th>
+            <th className="px-3 py-2 text-right font-normal">Last</th>
+            <th className="px-3 py-2 text-right font-normal">{group === "Crypto" ? "24h" : "Day"}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((i) => {
+            const p = prices[i.id];
+            const up = (p?.changePct ?? 0) >= 0;
+            return (
+              <tr
+                key={i.id}
+                onClick={() => onSelect(i)}
+                className={`cursor-pointer border-t border-zinc-900 hover:bg-zinc-900 ${i.id === selected.id ? "bg-zinc-900" : ""}`}
+              >
+                <td className="px-3 py-2 font-medium">{i.label}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">{p ? formatPrice(p.last) : "…"}</td>
+                <td className={`px-3 py-2 text-right font-mono tabular-nums ${up ? "text-emerald-400" : "text-red-400"}`}>
+                  {p ? `${up ? "+" : ""}${p.changePct.toFixed(2)}%` : ""}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

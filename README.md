@@ -16,11 +16,17 @@ Requires Node.js 20 or newer.
 
 ## What works today (phase 1)
 
-- **Markets**: live crypto prices and candlestick charts (1m to 1w) with volume, streamed from Binance's
-  public market-data API. No API key needed.
+- **Markets**: candlestick charts (1m to 1w) with volume and a watchlist grouped by market.
+  - Crypto: live, streamed from Binance's public market-data API.
+  - Forex, gold/silver/oil, indices (S&P 500, Nasdaq, DAX, IDX…) and stocks (US and IDX): Yahoo Finance's
+    free chart data through `/api/yahoo/*`, refreshed every 10 to 15 seconds. Unofficial and may be delayed;
+    fine for personal use, replace with a licensed provider before selling the platform.
+  - No API keys needed for either.
 - **Journal**: add, edit and delete trades with entry/exit, SL/TP, size, fees, strategy, timeframe,
   analysis, emotion, mistakes, rating, tags and a chart screenshot link. Stats: net P/L, win rate,
   profit factor, average win/loss, average R. Trades are saved in the browser and can be exported as JSON.
+- **Journal import**: CSV import with duplicate detection, plus free MT4/MT5 Expert Advisors that export
+  closed trades automatically. See [integrations/README.md](integrations/README.md).
 
 ## Roadmap
 
@@ -28,9 +34,10 @@ Requires Node.js 20 or newer.
 |---|---|---|
 | 1 | Live crypto charts and prices | Done (Binance public data) |
 | 1 | Manual trading journal | Done (browser storage) |
-| 2 | Accounts and database | Sign-in, journal stored in Postgres so it works across devices |
-| 2 | Forex, gold and stock prices | Needs a data provider (e.g. Twelve Data, Polygon, Finnhub, OANDA) |
-| 3 | Broker sync for the journal | Binance and Bybit via read-only API keys; MT4/MT5 via an Expert Advisor or a bridge service such as MetaApi |
+| 2 | Forex, metals, indices and stock prices | Done (free Yahoo data); upgrade to a licensed feed later |
+| 2 | MT4/MT5 journal import | Done (free EA writes CSV, journal imports it) |
+| 3 | Accounts and database | Sign-in, journal stored in Postgres so it works across devices |
+| 3 | Automatic broker sync | EA sends trades directly to the server; Binance and Bybit via read-only API keys |
 | 3 | Journal analytics | Equity curve, calendar, stats by strategy / session / emotion |
 | 4 | Screener | Filters on price, volume, change, indicators across markets |
 | 4 | Signals | Rule-based alerts first, then strategy-based signals |
@@ -51,3 +58,9 @@ src/
 
 The `Trade` model already has `source` and `externalId` fields so broker imports (MT4/MT5, Binance,
 Bybit) can be added without changing the journal.
+
+## Deployment (later)
+
+Planned: Vercel + Supabase (Postgres). The owner also has a Hostinger account; Hostinger can run this
+app on a plan with Node.js support or a VPS (`npm run build && npm start`). Static-only shared hosting
+won't work because the app uses server routes.

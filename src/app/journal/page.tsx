@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import TradeForm from "@/components/TradeForm";
+import { CSV_TEMPLATE, importTradesCsv } from "@/lib/importCsv";
 import { loadTrades, saveTrades, stats, tradePnl, tradeR, type Trade } from "@/lib/journal";
 
 const money = (n: number) =>
@@ -22,6 +23,8 @@ export default function JournalPage() {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [editing, setEditing] = useState<Trade | "new" | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; errors: string[] } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only available after mount
@@ -42,12 +45,27 @@ export default function JournalPage() {
   function remove(id: string) {
     setTrades((prev) => prev.filter((p) => p.id !== id));
   }
-  function exportJson() {
-    const blob = new Blob([JSON.stringify(trades, null, 2)], { type: "application/json" });
+  async function importFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const result = importTradesCsv(await file.text(), trades);
+    setTrades((prev) => [...prev, ...result.trades]);
+    setNotice({
+      text: `Imported ${result.trades.length} trade${result.trades.length === 1 ? "" : "s"}${
+        result.skipped ? `, skipped ${result.skipped} already in the journal` : ""
+      }.`,
+      errors: result.errors,
+    });
+  }
+  function download(name: string, content: string, type: string) {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `journal-${new Date().toISOString().slice(0, 10)}.json`;
+    a.href = URL.createObjectURL(new Blob([content], { type }));
+    a.download = name;
     a.click();
+  }
+  function exportJson() {
+    download(`journal-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(trades, null, 2), "application/json");
   }
 
   return (
@@ -60,11 +78,18 @@ export default function JournalPage() {
             Export
           </button>
           <button
-            disabled
-            title="MT4/MT5, Binance and Bybit sync is on the roadmap"
-            className="cursor-not-allowed rounded border border-zinc-800 px-3 py-1.5 text-sm text-zinc-600"
+            onClick={() => download("tradedesk-template.csv", CSV_TEMPLATE, "text/csv")}
+            className="rounded px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-900"
           >
-            Connect broker (soon)
+            CSV template
+          </button>
+          <input ref={fileInput} type="file" accept=".csv,text/csv" onChange={importFile} className="hidden" />
+          <button
+            onClick={() => fileInput.current?.click()}
+            title="Import trades from the MT4/MT5 exporter or a CSV file"
+            className="rounded border border-zinc-700 px-3 py-1.5 text-sm hover:bg-zinc-900"
+          >
+            Import CSV
           </button>
           <button onClick={() => setEditing("new")} className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium hover:bg-emerald-500">
             + New trade
@@ -80,6 +105,21 @@ export default function JournalPage() {
         <Stat label="Avg R" value={s.avgR === undefined ? "-" : `${s.avgR.toFixed(2)}R`} />
         <Stat label="Trades (open)" value={`${s.total} (${s.open})`} />
       </div>
+
+      {notice && (
+        <div className="rounded-lg border border-emerald-900 bg-emerald-950/40 p-3 text-sm">
+          <div className="flex">
+            <span>{notice.text}</span>
+            <button onClick={() => setNotice(null)} className="ml-auto text-zinc-500 hover:text-zinc-200">Dismiss</button>
+          </div>
+          {notice.errors.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-xs text-amber-400">
+              {notice.errors.slice(0, 10).map((e) => <li key={e}>{e}</li>)}
+              {notice.errors.length > 10 && <li>…and {notice.errors.length - 10} more</li>}
+            </ul>
+          )}
+        </div>
+      )}
 
       {editing && (
         <TradeForm initial={editing === "new" ? undefined : editing} onSave={save} onCancel={() => setEditing(null)} />
