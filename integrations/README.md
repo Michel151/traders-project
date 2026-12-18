@@ -25,4 +25,5 @@ Times are converted from broker server time to UTC.
 ## Later
 
 Fully automatic sync (no file step) needs the journal on a server with a database. Then the EA will send
-trades straight to TradeDesk with `WebRequest`, and Binance / Bybit will sync with read-only API keys.
+trades straight to TradeDesk with `WebRequest`. Binance Futures and Bybit already sync automatically:
+Journal > Connect exchange.

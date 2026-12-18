@@ -22,7 +22,7 @@ export default function Nav() {
           <Link
             key={l.href}
             href={l.href}
-            className={path === l.href ? "text-zinc-50" : "text-zinc-400 hover:text-zinc-200"}
+            className={(l.href === "/" ? path === "/" : path.startsWith(l.href)) ? "text-zinc-50" : "text-zinc-400 hover:text-zinc-200"}
           >
             {l.label}
           </Link>

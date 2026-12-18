@@ -45,9 +45,19 @@ Requires Node.js 20 or newer.
   once or every time. "+" button on the price scale (TradingView style) for one-click alerts or horizontal
   lines; alert lines can be dragged to a new price or cancelled with ×. Toast, sound and browser notification. Alert list in the sidebar. Alt+A creates one.
   Alerts run while the app is open in the browser; server-side alerts (Telegram/email) come with the backend.
-- **Journal**: add, edit and delete trades with entry/exit, SL/TP, size, fees, strategy, timeframe,
-  analysis, emotion, mistakes, rating, tags and a chart screenshot link. Stats: net P/L, win rate,
-  profit factor, average win/loss, average R. Trades are saved in the browser and can be exported as JSON.
+- **Journal**: dashboard (net P/L, win rate, profit factor, expectancy, payoff, max drawdown, avg R,
+  streaks), equity curve with drawdown, daily P/L calendar, setups and long/short breakdowns.
+  Trades tab with sorting and filters (date range, symbol, side, setup, tag, account, result, note search).
+  Reports by setup, symbol, side, session, weekday, hour, emotion, mistake, tag, account and holding time.
+- **Trade review page** (`/journal/<id>`): candle chart of the trade with entry/exit markers and entry, exit,
+  SL and TP lines; setup, timeframe, SL/TP for R, followed-plan, execution stars, emotion and mistake tags,
+  tags, analysis and lessons, screenshots (paste with Ctrl+V, drop or upload; stored in IndexedDB).
+- **Auto-sync** (Journal > Connect exchange): Binance USDⓈ-M Futures (last 90 days, fills rebuilt into
+  positions) and Bybit USDT/USDC perpetuals (closed P/L, last 2 years) with **read-only** API keys.
+  Keys stay in the browser and go only through this app's `/api/sync` route to the exchange. Syncs on open
+  if the last sync is older than 30 minutes. Re-syncing never overwrites your notes.
+  Note: Binance and Bybit block some server locations (e.g. the US), so run the app on your PC or pick
+  an allowed hosting region.
 - **Journal import**: CSV import with duplicate detection, plus free MT4/MT5 Expert Advisors that export
   closed trades automatically. See [integrations/README.md](integrations/README.md).
 
@@ -60,8 +70,8 @@ Requires Node.js 20 or newer.
 | 2 | Forex and gold prices | Done (free Yahoo data); upgrade to a licensed feed later |
 | 2 | MT4/MT5 journal import | Done (free EA writes CSV, journal imports it) |
 | 3 | Accounts and database | Sign-in, journal stored in Postgres so it works across devices |
-| 3 | Automatic broker sync | EA sends trades directly to the server; Binance and Bybit via read-only API keys |
-| 3 | Journal analytics | Equity curve, calendar, stats by strategy / session / emotion |
+| 3 | Automatic broker sync | Done for Binance Futures and Bybit (read-only keys); MT4/MT5 direct send needs the server database |
+| 3 | Journal analytics | Done: equity curve, calendar, reports by setup / session / emotion / mistake |
 | 4 | Screener | Filters on price, volume, change, indicators across markets |
 | 4 | Signals | Rule-based alerts first, then strategy-based signals |
 | 5 | Live news with impact explanation | News feed + economic calendar, AI explains likely impact per asset using historical reactions |

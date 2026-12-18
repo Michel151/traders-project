@@ -10,6 +10,7 @@ export type Trade = {
   id: string;
   source: TradeSource;
   externalId?: string; // ticket / order id from the broker, used to de-duplicate imports
+  account?: string; // connection / account label for synced trades
   market: Market;
   symbol: string;
   side: Side;
@@ -31,7 +32,33 @@ export type Trade = {
   rating?: number; // 1-5 execution quality
   tags: string[];
   screenshotUrl?: string;
+  mistakeTags?: string[]; // picked from MISTAKES (or custom)
+  lessons?: string;
+  screenshots?: string[]; // image ids in IndexedDB (see screenshots.ts)
+  followedPlan?: boolean;
 };
+
+export const EMOTIONS = ["Calm", "Confident", "Patient", "FOMO", "Fearful", "Greedy", "Revenge", "Bored", "Tired"];
+export const MISTAKES = [
+  "No setup / no plan",
+  "Chased entry",
+  "Entered too early",
+  "Moved stop loss",
+  "No stop loss",
+  "Closed too early",
+  "Held a loser too long",
+  "Position too big",
+  "Revenge trade",
+  "Overtrading",
+  "Traded the news",
+  "Ignored higher timeframe",
+];
+
+/** Duration of a closed trade in minutes. */
+export function holdMinutes(t: Trade): number | undefined {
+  if (!t.closedAt) return undefined;
+  return (Date.parse(t.closedAt) - Date.parse(t.openedAt)) / 60000;
+}
 
 const KEY = "tradedesk.journal.v1";
 
@@ -89,4 +116,11 @@ export function newId() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
+}
+
+export function fmtHold(min?: number) {
+  if (min === undefined) return "-";
+  if (min < 60) return `${Math.round(min)} min`;
+  if (min < 1440) return `${(min / 60).toFixed(1)} h`;
+  return `${(min / 1440).toFixed(1)} days`;
 }
