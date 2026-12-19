@@ -330,7 +330,8 @@ export type SdDrawing = {
     up: boolean;
     lines: { r: number; price: number }[];
   } | null;
-  keys: { text: string; price: number; kind: "high" | "low" | "close" }[];
+  /** short: a small mark at the right edge instead of a long line (clean view) */
+  keys: { text: string; price: number; kind: "high" | "low" | "close"; short?: boolean }[];
   trend: {
     a: { time: number; price: number };
     b: { time: number; price: number };
@@ -462,6 +463,11 @@ export class SdLayer extends Base {
       let lastY = -Infinity;
       let group: string[] = [];
       keys.forEach((k, i) => {
+        if (k.short) {
+          hline(right - 70, right, k.y, "rgba(161,161,170,0.35)", [2, 3]);
+          text(k.text, right - 72, k.y + 3, "rgba(161,161,170,0.55)", "right", "9px sans-serif");
+          return;
+        }
         const color = k.kind === "high" ? "rgba(244,114,182,0.7)" : k.kind === "low" ? "rgba(96,165,250,0.7)" : "rgba(161,161,170,0.55)";
         hline(right * 0.55, right, k.y, color, k.kind === "close" ? [1, 3] : [6, 3]);
         group = k.y - lastY < 10 ? [...group, k.text] : [k.text];

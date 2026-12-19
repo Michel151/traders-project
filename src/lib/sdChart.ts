@@ -130,14 +130,15 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
       })),
     };
   }
-  if (p.keys ?? 1)
-    out.drawing.keys = levels
-      .filter((l) => !clean || ((l.label.startsWith("PD") || l.label.startsWith("PW")) && l.kind !== "close"))
-      .map((l) => ({
-      text: l.label,
-      price: l.price,
-      kind: l.kind,
-    }));
+  if (p.keys ?? 1) {
+    if (clean) {
+      // clean: only the nearest previous day / week high above price and low below it, as short marks
+      const hl = levels.filter((l) => (l.label.startsWith("PD") || l.label.startsWith("PW")) && l.kind !== "close");
+      const above = hl.filter((l) => l.price > price).sort((a, b) => a.price - b.price)[0];
+      const below = hl.filter((l) => l.price <= price).sort((a, b) => b.price - a.price)[0];
+      out.drawing.keys = [above, below].filter((l) => l !== undefined).map((l) => ({ text: l.label, price: l.price, kind: l.kind, short: true }));
+    } else out.drawing.keys = levels.map((l) => ({ text: l.label, price: l.price, kind: l.kind }));
+  }
   if (!clean && (p.trendline ?? 1)) {
     const tl = autoTrendline(closed, st);
     if (tl) out.drawing.trend = { ...tl, end: end.time };
