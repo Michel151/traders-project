@@ -663,6 +663,17 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     sd: true,
     params: [
       {
+        key: "view",
+        label: "View",
+        default: 0,
+        min: 0,
+        max: 1,
+        options: [
+          { value: 0, label: "Clean" },
+          { value: 1, label: "Detailed" },
+        ],
+      },
+      {
         key: "bias",
         label: "Bias from structure on",
         default: 1,
@@ -712,15 +723,15 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
       toggle("fresh", "Only fresh zones (first touch)"),
       {
         key: "zones",
-        label: "Zones shown per side",
+        label: "Zones per side (detailed view)",
         default: 3,
         min: 0,
         max: 10,
       },
-      toggle("structure", "Market structure labels (HH/HL, BOS, CHoCH)"),
+      toggle("structure", "Market structure (HH/HL, BOS, CHoCH)"),
       toggle("fib", "Fibonacci of the current leg"),
       toggle("keys", "Previous month / week / day high, low, close"),
-      toggle("trendline", "Auto trendline"),
+      toggle("trendline", "Auto trendline (detailed view)"),
       toggle("signals", "Entry arrows"),
       toggle("results", "Result of each past entry"),
     ],

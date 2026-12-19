@@ -74,23 +74,34 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
   };
   const end = closed[closed.length - 1];
 
-  // zones still valid, newest first, a few per side
+  // Clean view: only what matters for the next trade (nearest zone each side, last break, 50% + OTE,
+  // previous day / week high and low). Detailed view: everything.
+  const clean = (p.view ?? 0) === 0;
+  const price = end.close;
+  // zones still valid: detailed = newest few per side, clean = the nearest one under / over price
   const maxZones = Math.round(p.zones ?? 3);
   const live = st.zones.filter((z) => z.brokenIndex === undefined).reverse();
   for (const kind of ["demand", "supply"] as const) {
-    for (const z of live.filter((x) => x.kind === kind).slice(0, maxZones)) {
+    const side = live.filter((x) => x.kind === kind);
+    const pick = clean
+      ? side
+          .filter((z) => (kind === "demand" ? z.bottom < price : z.top > price))
+          .sort((a, b) => (kind === "demand" ? b.top - a.top : a.bottom - b.bottom))
+          .slice(0, 1)
+      : side.slice(0, maxZones);
+    for (const z of pick) {
       out.drawing.zones.push({
         kind,
         top: z.top,
         bottom: z.bottom,
         from: z.time,
         tested: z.firstTouchIndex !== undefined,
-        label: `${kind === "demand" ? "Demand" : "Supply"} ${z.origin === "CHoCH" ? "(CHoCH)" : ""}`.trim(),
+        label: clean ? (kind === "demand" ? "Demand" : "Supply") : `${kind === "demand" ? "Demand" : "Supply"} ${z.origin === "CHoCH" ? "(CHoCH)" : ""}`.trim(),
       });
     }
   }
   if (p.structure ?? 1) {
-    for (const s of st.swings.slice(-30))
+    for (const s of clean ? [] : st.swings.slice(-30))
       if (s.label)
         out.drawing.labels.push({
           time: s.time,
@@ -98,7 +109,7 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
           text: s.label,
           above: s.kind === "high",
         });
-    for (const e of st.events.slice(-10))
+    for (const e of st.events.slice(clean ? -1 : -10))
       out.drawing.breaks.push({
         from: e.fromTime,
         to: e.time,
@@ -112,19 +123,22 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
     out.drawing.fib = {
       from: leg.fromTime,
       up: leg.dir === "up",
-      lines: [0, 0.5, 0.618, 0.705, 0.786, 1].map((r) => ({
+      minimal: clean,
+      lines: (clean ? [0.5, 0.618, 0.786] : [0, 0.5, 0.618, 0.705, 0.786, 1]).map((r) => ({
         r,
         price: fibPrice(leg, r),
       })),
     };
   }
   if (p.keys ?? 1)
-    out.drawing.keys = levels.map((l) => ({
+    out.drawing.keys = levels
+      .filter((l) => !clean || ((l.label.startsWith("PD") || l.label.startsWith("PW")) && l.kind !== "close"))
+      .map((l) => ({
       text: l.label,
       price: l.price,
       kind: l.kind,
     }));
-  if (p.trendline ?? 1) {
+  if (!clean && (p.trendline ?? 1)) {
     const tl = autoTrendline(closed, st);
     if (tl) out.drawing.trend = { ...tl, end: end.time };
   }

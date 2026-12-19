@@ -324,6 +324,8 @@ export type SdDrawing = {
     up: boolean;
   }[];
   fib: {
+    /** clean view: just the 50% line and the OTE band, captions at the right edge */
+    minimal?: boolean;
     from: number;
     up: boolean;
     lines: { r: number; price: number }[];
@@ -380,7 +382,25 @@ export class SdLayer extends Base {
       };
 
       // Fibonacci of the current leg: discount (longs) / premium (shorts) half shaded, OTE band stronger
-      if (d.fib) {
+      if (d.fib?.minimal) {
+        const x0 = X(d.fib.from);
+        const at = (r: number) => d.fib!.lines.find((l) => l.r === r)?.price;
+        const y5 = at(0.5) !== undefined ? Y(at(0.5)!) : null;
+        const ya = at(0.618) !== undefined ? Y(at(0.618)!) : null;
+        const yb = at(0.786) !== undefined ? Y(at(0.786)!) : null;
+        if (x0 !== null && x0 < right) {
+          const left = Math.max(0, x0);
+          if (ya !== null && yb !== null) {
+            ctx.fillStyle = "rgba(245,158,11,0.07)";
+            ctx.fillRect(left, Math.min(ya, yb), right - left, Math.abs(yb - ya));
+            text("OTE", right - 4, Math.max(ya, yb) - 3, "rgba(245,158,11,0.7)", "right", "9px sans-serif");
+          }
+          if (y5 !== null) {
+            hline(left, right, y5, "rgba(245,158,11,0.55)", [4, 4]);
+            text("50%", right - 4, y5 - 3, "rgba(245,158,11,0.8)", "right", "9px sans-serif");
+          }
+        }
+      } else if (d.fib) {
         const x0 = X(d.fib.from);
         const at = (r: number) => d.fib!.lines.find((l) => l.r === r)?.price;
         const p5 = at(0.5),
@@ -422,10 +442,10 @@ export class SdLayer extends Base {
         if (x0 === null || yt === null || yb === null || x0 > right) continue;
         const left = Math.max(0, x0);
         const demand = z.kind === "demand";
-        const a = z.tested ? 0.1 : 0.2;
+        const a = z.tested ? 0.06 : 0.12;
         ctx.fillStyle = demand ? `rgba(16,185,129,${a})` : `rgba(239,68,68,${a})`;
         ctx.fillRect(left, yt, right - left, yb - yt);
-        ctx.strokeStyle = demand ? "rgba(16,185,129,0.6)" : "rgba(239,68,68,0.6)";
+        ctx.strokeStyle = demand ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)";
         ctx.lineWidth = 1;
         ctx.setLineDash(z.tested ? [3, 3] : []);
         ctx.strokeRect(left + 0.5, yt + 0.5, right - left - 1, yb - yt);
