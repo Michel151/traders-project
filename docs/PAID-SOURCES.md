@@ -24,6 +24,7 @@ commercial use or have tight limits. Revisit this list before TradeDesk is sold 
 | Correlation (Insights > Correlation) | Binance + Yahoo daily closes | Same Yahoo licence issue as Markets | Same as Markets row |
 | Token unlocks (Insights > Token unlocks) | DefiLlama public emissions dataset (about 22 MB file) | DefiLlama's unlocks API itself is Pro (paid); the public file is free but large and unofficial to use this way | DefiLlama Pro, Tokenomist (ex Token Unlocks) API, Messari unlocks |
 | USD / USDT (Insights > USD / USDT) | Yahoo (DXY, 10Y yield, USD/IDR), DefiLlama stablecoins, CoinGecko, Kraken, Indodax | Yahoo licence as above; CoinGecko rate limit | Twelve Data / FRED for DXY and yields, CoinGecko paid plan |
+| Telegram alerts (Signals) | Telegram Bot API with your own bot | Free | None needed |
 
 ## Also needs paying for later (not data)
 
@@ -31,4 +32,5 @@ commercial use or have tight limits. Revisit this list before TradeDesk is sold 
 - User accounts and a database (e.g. Supabase) when the journal moves to the cloud.
 - AI analysis for news (Claude API usage) when News & Fundamentals is built.
 - Live news feed for the news module.
+- A small always-on server (worker) so smart alerts and signal scans run when no browser is open.
 - Fully automatic MT5 sync (likely MetaApi or a small bridge server).

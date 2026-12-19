@@ -107,6 +107,17 @@ Requires Node.js 20 or newer.
   - **Token unlocks**: upcoming cliff and linear unlocks with value and % of market cap (DefiLlama dataset).
   - **USD / USDT**: dollar direction from DXY trend and US 10Y yield, USDT/USDC supply flows, USDT dominance,
     the USDT peg and the USDT/IDR premium on Indodax, plus what the dollar move means for each pair.
+- **Signals** (`/signals`): scans crypto (top coins by volume) and forex/gold on 1h, 4h or 1d for four
+  setups: trend pullback, breakout, RSI reversal and EMA cross. Each setup has entry, stop (structure + ATR),
+  TP1 (1.5R) and TP2 (2.5-3R) and a 0-100 score (grade A/B/C) that adds the higher-timeframe trend, smart
+  money (Binance top traders for crypto, CFTC COT for currencies), the US dollar direction and warns about
+  high-impact news in the next 24 hours. "Chart" opens the market with a long/short position drawn. Every scan
+  also backtests the rules on the last ~300 bars of each market, and every signal is saved and followed until
+  it hits its stop or targets, so the History tab shows real win rates per strategy, grade and market.
+- **Smart alerts** (Signals > Smart alerts): automatic scans after each candle close, alerts for new
+  signals above a score (optionally watchlist only), reminders before high-impact news, delivered as desktop
+  notifications, sound and Telegram (your own bot token, kept in the browser). Runs while TradeDesk is open
+  in any tab; one tab does the work so alerts are not doubled.
 - **Journal import**: CSV import with duplicate detection, plus free MT4/MT5 Expert Advisors that export
   closed trades automatically. See [integrations/README.md](integrations/README.md).
 

@@ -7,11 +7,12 @@ const LINKS = [
   { href: "/", label: "Markets" },
   { href: "/journal", label: "Journal" },
   { href: "/screener", label: "Screener" },
+  { href: "/signals", label: "Signals" },
   { href: "/insights", label: "Insights" },
   { href: "/news", label: "News" },
 ];
 
-const SOON = ["Signals", "Education"];
+const SOON = ["Education"];
 
 export default function Nav() {
   const path = usePathname();
