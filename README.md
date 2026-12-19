@@ -74,6 +74,12 @@ Requires Node.js 20 or newer.
   Presets: top gainers/losers, breakouts, breakdowns, oversold, overbought, strong up/down trend, EMA 20/50
   crosses and volume spikes. Sort any column, search, filter by volume, star a pair into the watchlist, or
   click a row to open it on the Markets chart at the same timeframe.
+- **News & calendar** (`/news`): headlines from free RSS feeds (CoinDesk, Cointelegraph, Decrypt, The Block,
+  Bitcoin Magazine, FXStreet, investingLive, Federal Reserve, ECB), tagged by keyword with the coins,
+  currencies and topics they cover; filters by market, asset, topic and search; "most mentioned" in 24h.
+  Economic calendar for this week and next (Forex Factory weekly feed) in your own time zone, with impact
+  and currency filters, a countdown to the next high-impact event, and for each event a plain-language
+  "why it matters", which direction is good for the currency, and the pairs it moves (click to open the chart).
 - **Crypto insights** (`/insights`): Fear & Greed gauge and history (alternative.me), US spot Bitcoin and
   Ether ETF flows with per-fund breakdown (TFTC/SoSoValue, Farside), Binance futures positioning (funding,
   open interest vs price, long/short accounts, taker buy/sell), on-chain data (BTC MVRV and active

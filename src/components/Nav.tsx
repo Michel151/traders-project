@@ -8,9 +8,10 @@ const LINKS = [
   { href: "/journal", label: "Journal" },
   { href: "/screener", label: "Screener" },
   { href: "/insights", label: "Insights" },
+  { href: "/news", label: "News" },
 ];
 
-const SOON = ["Signals", "News & Fundamentals", "Education"];
+const SOON = ["Signals", "Education"];
 
 export default function Nav() {
   const path = usePathname();

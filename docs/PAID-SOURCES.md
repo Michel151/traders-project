@@ -12,6 +12,9 @@ commercial use or have tight limits. Revisit this list before TradeDesk is sold 
 | Market cap and dominance (Insights) | CoinGecko public API | Free tier is rate limited; commercial use needs a paid plan | CoinGecko paid plan, CoinMarketCap API |
 | Fear & Greed index (Insights) | alternative.me API | Free with attribution; check terms for a paid product | CoinMarketCap Fear & Greed, CoinGlass |
 | Stablecoin supply (Insights) | DefiLlama API | Free and open; check terms | DefiLlama Pro if limits are hit |
+| Economic calendar (News) | Forex Factory weekly JSON (nfs.faireconomy.media) | Unofficial feed, no licence for commercial use, no actual figures in the weekly file, blocks frequent fetching | Trading Economics API, Finnhub economic calendar, FinanceCalendar API, FMP |
+| News headlines (News) | Publishers' public RSS feeds (CoinDesk, Cointelegraph, FXStreet…) | Fine to show headlines with links for personal use; a paid product should check each publisher's terms | CryptoPanic API, Benzinga, NewsAPI, Finnhub news |
+| AI impact notes on news (planned) | Not built yet | Needs an AI model API (pay per use) | Claude API |
 | Crypto charts, futures data (Markets, Insights) | Binance public API and data-api.binance.vision | Free public market data; heavy server use can hit IP limits | Binance with own keys per region, Kaiko, CoinAPI |
 | Hashrate, fees, mempool (Insights) | mempool.space public API | Free; rate limited for heavy use | Self-hosted mempool instance, mempool.space enterprise |
 
