@@ -95,6 +95,18 @@ Requires Node.js 20 or newer.
   turns these into plain-language signals. All sources are free with no keys; they are cached on the
   server (5 to 30 minutes). Coin Metrics Community data is licensed for non-commercial use only, so swap it
   for a paid feed before selling the app.
+  Extra tabs on the same page:
+  - **Whales**: positions of the most profitable large Hyperliquid accounts (per-coin long/short split,
+    biggest open positions with leverage and liquidation price) and large on-chain transfers (100+ BTC,
+    1,000+ ETH from Blockchair) with known exchange wallets marked as inflow or outflow.
+  - **Smart money**: Binance top traders vs the crowd (long/short ratios with a plain-language read) and the
+    weekly CFTC Commitments of Traders for currencies, gold, silver, CME bitcoin/ether and indices, with net
+    position, weekly change, 1-year index and the bias for the pair you trade.
+  - **Correlation**: 30/90/180-day correlation matrix of crypto, forex and macro (DXY, gold, S&P 500, Nasdaq,
+    10Y yield, oil), what Bitcoin is moving with, and a rolling 30-day chart for any two markets.
+  - **Token unlocks**: upcoming cliff and linear unlocks with value and % of market cap (DefiLlama dataset).
+  - **USD / USDT**: dollar direction from DXY trend and US 10Y yield, USDT/USDC supply flows, USDT dominance,
+    the USDT peg and the USDT/IDR premium on Indodax, plus what the dollar move means for each pair.
 - **Journal import**: CSV import with duplicate detection, plus free MT4/MT5 Expert Advisors that export
   closed trades automatically. See [integrations/README.md](integrations/README.md).
 

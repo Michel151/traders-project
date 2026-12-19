@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import MiniChart, { type SeriesSpec } from "@/components/insights/MiniChart";
+import { Card, Stat, Toggle } from "@/components/insights/ui";
 import { etfStreak, fngZone, marketRead, pctChange, usdShort, valueDaysAgo, type Tone } from "@/lib/insights/read";
 import type { Derivatives, EtfFlows, FearGreed, InsightsPart, MarketOverview, OnChain, Pt } from "@/lib/insights/types";
 
@@ -25,43 +26,6 @@ const TONE: Record<Tone, { dot: string; text: string; label: string }> = {
 const pct = (n: number | undefined, d = 1) => (n === undefined || !Number.isFinite(n) ? "-" : `${n >= 0 ? "+" : ""}${n.toFixed(d)}%`);
 const last = (s: Pt[] | undefined) => s?.[s.length - 1];
 const fmtDate = (sec: number) => new Date(sec * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
-
-function Card({ title, help, right, children }: { title: string; help?: string; right?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-      <div className="mb-3 flex flex-wrap items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <h2 className="font-semibold">{title}</h2>
-          {help && <p className="mt-0.5 max-w-3xl text-xs text-zinc-500">{help}</p>}
-        </div>
-        {right}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Stat({ label, value, sub, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: "up" | "down" }) {
-  return (
-    <div className="rounded-md bg-zinc-900 px-3 py-2">
-      <div className="text-[11px] text-zinc-500">{label}</div>
-      <div className={`font-mono text-lg ${tone === "up" ? "text-emerald-400" : tone === "down" ? "text-red-400" : "text-zinc-100"}`}>{value}</div>
-      {sub && <div className="text-[11px] text-zinc-500">{sub}</div>}
-    </div>
-  );
-}
-
-function Toggle<T extends string>({ value, options, onChange }: { value: T; options: T[]; onChange: (v: T) => void }) {
-  return (
-    <div className="flex rounded-md border border-zinc-800 p-0.5">
-      {options.map((o) => (
-        <button key={o} onClick={() => onChange(o)} className={`rounded px-2.5 py-1 text-xs ${value === o ? "bg-zinc-800 text-zinc-50" : "text-zinc-400 hover:text-zinc-100"}`}>
-          {o}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function Loading({ state, what }: { state: PartState<unknown>; what: string }) {
   if (state.loading) return <div className="grid h-32 place-items-center text-sm text-zinc-500">Loading {what}…</div>;

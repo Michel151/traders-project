@@ -17,6 +17,13 @@ commercial use or have tight limits. Revisit this list before TradeDesk is sold 
 | AI analysis of news and calendar predictions (News) | Claude API with your own key (pay per use, already paid) | About $0.01 to $0.15 per analysis with Opus 5.5; cheaper with Sonnet 5.5 or Haiku 5.5. For customers, decide who pays: one company key with limits per user, or customers bring their own key | Claude API (Anthropic) |
 | Crypto charts, futures data (Markets, Insights) | Binance public API and data-api.binance.vision | Free public market data; heavy server use can hit IP limits | Binance with own keys per region, Kaiko, CoinAPI |
 | Hashrate, fees, mempool (Insights) | mempool.space public API | Free; rate limited for heavy use | Self-hosted mempool instance, mempool.space enterprise |
+| Whale transfers BTC / ETH (Insights > Whales) | Blockchair API without a key | Free tier is about 30 requests a minute and may ban heavy users; commercial use needs a key. Exchange wallet labels are a short hand-made list | Blockchair API key, Whale Alert API, Arkham, Nansen (labelled wallets) |
+| Whale positions (Insights > Whales) | Hyperliquid public leaderboard and info API | Free and public on-chain data; only covers Hyperliquid traders | HyperDash / CoinGlass Hyperliquid data; Nansen or Arkham for "smart money" wallets across chains |
+| Top traders vs crowd (Insights > Smart money) | Binance futures public ratios | Free public market data, Binance only | CoinGlass API (all exchanges) |
+| Commitments of Traders (Insights > Smart money) | CFTC public reporting API | US government data, public domain, free | None needed |
+| Correlation (Insights > Correlation) | Binance + Yahoo daily closes | Same Yahoo licence issue as Markets | Same as Markets row |
+| Token unlocks (Insights > Token unlocks) | DefiLlama public emissions dataset (about 22 MB file) | DefiLlama's unlocks API itself is Pro (paid); the public file is free but large and unofficial to use this way | DefiLlama Pro, Tokenomist (ex Token Unlocks) API, Messari unlocks |
+| USD / USDT (Insights > USD / USDT) | Yahoo (DXY, 10Y yield, USD/IDR), DefiLlama stablecoins, CoinGecko, Kraken, Indodax | Yahoo licence as above; CoinGecko rate limit | Twelve Data / FRED for DXY and yields, CoinGecko paid plan |
 
 ## Also needs paying for later (not data)
 

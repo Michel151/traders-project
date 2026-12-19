@@ -35,7 +35,7 @@ export async function resolveSecure(host: string): Promise<string[]> {
 }
 
 /** GET/POST over HTTPS, connecting to the IP from secure DNS. Returns a standard Response. */
-export async function fetchViaSecureDns(url: string, init: { method?: string; headers?: Record<string, string> } = {}, timeoutMs = 20_000): Promise<Response> {
+export async function fetchViaSecureDns(url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}, timeoutMs = 20_000): Promise<Response> {
   const u = new URL(url);
   const ips = await resolveSecure(u.hostname);
   const lookup: LookupFunction = (_host, opts, cb) => {
@@ -55,7 +55,7 @@ export async function fetchViaSecureDns(url: string, init: { method?: string; he
     );
     req.on("timeout", () => req.destroy(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })));
     req.on("error", reject);
-    req.end();
+    req.end(init.body);
   });
 }
 
