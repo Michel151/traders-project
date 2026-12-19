@@ -117,6 +117,26 @@ export function detectAt(c: Candle[], s: Series, i: number, withVolume: boolean)
   return out.filter(Boolean);
 }
 
+/**
+ * Setups on every closed bar from `from` to `to` (exclusive). The same strategy and side cannot fire again
+ * within `cooldown` bars, so a strong move gives one breakout arrow instead of one per bar.
+ */
+export function detectAll(c: Candle[], withVolume: boolean, to = c.length - 1, from = 55, cooldown = 6): (Setup & { index: number })[] {
+  const s = series(c);
+  const last = new Map<string, number>();
+  const out: (Setup & { index: number })[] = [];
+  for (let i = Math.max(55, from - cooldown); i < to; i++) {
+    for (const st of detectAt(c, s, i, withVolume)) {
+      const key = `${st.strategy}|${st.side}`;
+      const prev = last.get(key);
+      if (prev !== undefined && i - prev < cooldown) continue;
+      last.set(key, i);
+      if (i >= from) out.push({ ...st, index: i });
+    }
+  }
+  return out;
+}
+
 // ---------- context and score ----------
 
 export type Lean = "long" | "short" | "neutral";
@@ -223,11 +243,10 @@ export type BtStat = { strategy: Strategy; trades: number; wins: number; totalR:
 
 /** Technical-only backtest over the candles we already have: every past setup, followed to its result. */
 export function backtest(c: Candle[], withVolume: boolean, maxBars = 48): BtStat[] {
-  const s = series(c);
   const by = new Map<Strategy, BtStat>();
-  for (let i = 55; i < c.length - 2; i++) {
-    for (const st of detectAt(c, s, i, withVolume)) {
-      const o = simulate(st, c.slice(i + 1), maxBars);
+  {
+    for (const st of detectAll(c, withVolume, c.length - 1)) {
+      const o = simulate(st, c.slice(st.index + 1), maxBars);
       if (o.status === "open" || o.status === "tp1") continue; // not finished yet
       const b = by.get(st.strategy) ?? { strategy: st.strategy, trades: 0, wins: 0, totalR: 0 };
       b.trades++;

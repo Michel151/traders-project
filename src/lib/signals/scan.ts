@@ -7,10 +7,9 @@ import { FOREX_UNIVERSE, cryptoUniverse, pool } from "@/lib/screener";
 import {
   HTF,
   backtest,
-  detectAt,
+  detectAll,
   grade,
   scoreSetup,
-  series,
   simulate,
   trendOf,
   type BtStat,
@@ -181,14 +180,11 @@ export async function scan(opts: {
       if (c.length < 80) return;
       const withVol = it.market === "crypto";
       out.backtest[it.market].push(backtest(c.slice(0, -1), withVol));
-      const s = series(c);
       const last = c.length - 1; // still forming
       const found = [];
-      for (let i = last - LOOKBACK; i < last; i++) {
-        for (const st of detectAt(c, s, i, withVol)) {
-          const o = simulate(st, c.slice(i + 1, last + 1));
-          if (o.status === "open" || o.status === "tp1") found.push({ st, o });
-        }
+      for (const st of detectAll(c, withVol, last, last - LOOKBACK)) {
+        const o = simulate(st, c.slice(st.index + 1, last + 1));
+        if (o.status === "open" || o.status === "tp1") found.push({ st, o });
       }
       if (!found.length) return;
       // higher timeframe trend only for markets with a setup (saves requests)

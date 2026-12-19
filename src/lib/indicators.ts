@@ -347,7 +347,8 @@ export type IndicatorType =
   | "rsi"
   | "macd"
   | "stoch"
-  | "atr";
+  | "atr"
+  | "signals";
 
 export type ParamDef = {
   key: string;
@@ -389,10 +390,15 @@ export type IndicatorDef = {
   fill?: { a: string; b: string; up: string; down: string };
   /** Draws a volume profile of the visible candles instead of time series. */
   profile?: boolean;
+  /** Draws TradeDesk signal markers, results and the latest setup's levels (computed by the chart). */
+  signals?: boolean;
+  /** Legend shows only the short name, not the parameter values. */
+  plainTitle?: boolean;
   compute: (candles: Candle[], p: Record<string, number>) => Record<string, number[]>;
 };
 
 const len = (d: number): ParamDef => ({ key: "length", label: "Length", default: d, min: 1, max: 500 });
+const toggle = (key: string, label: string, on = true): ParamDef => ({ key, label, default: on ? 1 : 0, min: 0, max: 1, options: [{ value: 1, label: "On" }, { value: 0, label: "Off" }] });
 
 export const INDICATOR_DEFS: IndicatorDef[] = [
   {
@@ -624,6 +630,25 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     outputs: [{ key: "value", label: "ATR", color: "#ef4444", kind: "line" }],
     compute: (c, p) => ({ value: atr(c, p.length) }),
   },
+  {
+    type: "signals",
+    name: "TradeDesk Signals",
+    short: "Signals",
+    description: "Buy and sell arrows from the Signals page rules (trend pullback, breakout, RSI reversal, EMA cross), each past setup's result in R, and the stop and targets of the latest setup.",
+    pane: "price",
+    plainTitle: true,
+    signals: true,
+    params: [
+      toggle("pullback", "Trend pullback"),
+      toggle("breakout", "Breakout"),
+      toggle("reversal", "RSI reversal"),
+      toggle("cross", "EMA cross"),
+      toggle("levels", "Stop and targets of the latest setup"),
+      toggle("results", "Result of each past setup"),
+    ],
+    outputs: [],
+    compute: () => ({}),
+  },
 ];
 
 export const defOf = (type: IndicatorType) => INDICATOR_DEFS.find((d) => d.type === type)!;
@@ -657,6 +682,7 @@ export function paramsOf(inst: IndicatorInstance): Record<string, number> {
 
 export function instanceTitle(inst: IndicatorInstance) {
   const def = defOf(inst.type);
+  if (def.plainTitle) return def.short;
   const vals = def.params.map((p) => {
     const v = inst.params[p.key] ?? p.default;
     return p.options?.find((o) => o.value === v)?.label ?? v;

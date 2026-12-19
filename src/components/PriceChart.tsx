@@ -22,7 +22,8 @@ import {
 } from "lightweight-charts";
 import { INTERVALS, fetchCandles, formatPrice, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { candleStep, defOf, instanceTitle, paramsOf, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
-import { CloudFill, VolumeProfile } from "@/lib/chartPrimitives";
+import { CloudFill, SignalMarkers, VolumeProfile, type SignalLevels, type SignalMark } from "@/lib/chartPrimitives";
+import { detectAll, simulate, type Strategy } from "@/lib/signals/engine";
 import type { Instrument } from "@/lib/markets";
 import { TIMEZONES, formatDateTime, localZoneName, tickFormatter } from "@/lib/chartTime";
 import { CHART_TYPES, heikinAshi, type ChartType } from "@/lib/chartTypes";
@@ -86,8 +87,37 @@ type Rendered = {
   pane: number;
   fill?: CloudFill;
   profile?: VolumeProfile;
+  signals?: SignalMarkers;
   type?: IndicatorType;
 };
+
+const SIG_CODE: Record<Strategy, string> = { pullback: "PB", breakout: "BO", reversal: "RV", cross: "X" };
+
+/** Run the Signals rules over the chart's closed candles: arrows, results and the latest running setup. */
+function signalOverlay(d: Candle[], p: Record<string, number>) {
+  const marks: SignalMark[] = [];
+  let levels: SignalLevels | null = null;
+  let trades = 0, wins = 0, totalR = 0;
+  if (d.length < 60) return { marks, levels, trades, wins, totalR };
+  const last = d.length - 1; // still forming
+  const closed = d.slice(0, last);
+  for (const st of detectAll(d, true, last)) {
+    {
+      const i = st.index;
+      if (!p[st.strategy]) continue;
+      const o = simulate(st, closed.slice(i + 1));
+      const done = o.status !== "open" && o.status !== "tp1";
+      if (done) {
+        trades++;
+        if (o.r > 0) wins++;
+        totalR += o.r;
+      }
+      marks.push({ time: st.barTime, side: st.side, label: SIG_CODE[st.strategy], high: d[i].high, low: d[i].low, r: done && p.results ? o.r : undefined });
+      if (!done && p.levels) levels = { time: st.barTime, side: st.side, entry: st.entry, stop: st.stop, tp1: st.tp1, tp2: st.tp2, label: `${st.side === "long" ? "Long" : "Short"} ${SIG_CODE[st.strategy]}` };
+    }
+  }
+  return { marks, levels, trades, wins, totalR };
+}
 
 export default function PriceChart({
   instrument,
@@ -233,6 +263,13 @@ export default function PriceChart({
         }
         r.fill.setData(pts);
       }
+      if (r.signals) {
+        r.series.__sig?.setData(d.map((c) => ({ time: t(c), value: c.close })));
+        const o = signalOverlay(d, params);
+        r.signals.setData(o.marks, o.levels);
+        // legend: setups, win rate and total R of the finished ones
+        r.outputs = { __trades: [o.trades], __wins: [o.wins], __r: [o.totalR] };
+      }
       if (r.profile) {
         r.series.__vp?.setData(d.map((c) => ({ time: t(c), value: c.close })));
         r.profile.setData(d, {
@@ -337,6 +374,7 @@ export default function PriceChart({
     for (const r of rendered.current.values()) {
       if (r.fill) r.series[r.type ? (defOf(r.type).fill?.a ?? "") : ""]?.detachPrimitive(r.fill);
       if (r.profile) r.series.__vp?.detachPrimitive(r.profile);
+      if (r.signals) r.series.__sig?.detachPrimitive(r.signals);
       for (const s of Object.values(r.series)) c.removeSeries(s);
     }
     rendered.current.clear();
@@ -384,6 +422,17 @@ export default function PriceChart({
         r.fill = new CloudFill(def.fill.up, def.fill.down);
         r.fill.setVisible(inst.visible);
         series[def.fill.a].attachPrimitive(r.fill);
+      }
+      if (def.signals) {
+        // An invisible helper series on the price scale carries the signal drawing.
+        const helper = c.addSeries(
+          LineSeries,
+          { color: "rgba(0,0,0,0)", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, visible: inst.visible, autoscaleInfoProvider: () => null },
+          0,
+        );
+        series.__sig = helper;
+        r.signals = new SignalMarkers();
+        helper.attachPrimitive(r.signals);
       }
       if (def.profile) {
         // An invisible helper series on the price scale carries the volume-profile drawing.
@@ -886,6 +935,15 @@ export default function PriceChart({
                 {fmtVal(outputs[o.key]?.[idx])}
               </span>
             ))}
+            {def.signals && outputs.__trades && (
+              <span className="text-zinc-400" title="Finished setups on this chart: win rate and total result in R (half at TP1, rest at TP2)">
+                {outputs.__trades[0]} done · {outputs.__trades[0] ? `${Math.round((outputs.__wins[0] / outputs.__trades[0]) * 100)}% win · ` : ""}
+                <span className={outputs.__r[0] >= 0 ? "text-emerald-400" : "text-red-400"}>
+                  {outputs.__r[0] >= 0 ? "+" : ""}
+                  {outputs.__r[0].toFixed(1)}R
+                </span>
+              </span>
+            )}
           </span>
         )}
         <span className={`items-center gap-0.5 text-zinc-400 ${activeRow === inst.id ? "flex" : "hidden"}`}>

@@ -114,6 +114,9 @@ Requires Node.js 20 or newer.
   high-impact news in the next 24 hours. "Chart" opens the market with a long/short position drawn. Every scan
   also backtests the rules on the last ~300 bars of each market, and every signal is saved and followed until
   it hits its stop or targets, so the History tab shows real win rates per strategy, grade and market.
+  The **TradeDesk Signals** chart indicator (Indicators > TradeDesk Signals) draws the same setups on any
+  chart: buy/sell arrows with the strategy code (PB pullback, BO breakout, RV RSI reversal, X EMA cross),
+  each finished setup's result in R, the stop/TP1/TP2 box of the running setup, and win rate in the legend.
 - **Smart alerts** (Signals > Smart alerts): automatic scans after each candle close, alerts for new
   signals above a score (optionally watchlist only), reminders before high-impact news, delivered as desktop
   notifications, sound and Telegram (your own bot token, kept in the browser). Runs while TradeDesk is open

@@ -24,8 +24,8 @@ abstract class Base implements ISeriesPrimitive<Time> {
   private requestUpdate: (() => void) | null = null;
   private views: IPrimitivePaneView[];
 
-  constructor(zOrder: "bottom" | "normal" | "top" = "bottom") {
-    const renderer: IPrimitivePaneRenderer = { draw: () => {}, drawBackground: (t) => this.paint(t) };
+  constructor(zOrder: "bottom" | "normal" | "top" = "bottom", foreground = false) {
+    const renderer: IPrimitivePaneRenderer = foreground ? { draw: (t) => this.paint(t) } : { draw: () => {}, drawBackground: (t) => this.paint(t) };
     this.views = [{ zOrder: () => zOrder, renderer: () => renderer }];
   }
 
@@ -184,6 +184,111 @@ export class VolumeProfile extends Base {
         ctx.font = "10px sans-serif";
         ctx.textAlign = "right";
         ctx.fillText("tick-based (no volume data)", right - 4, mediaSize.height - 6);
+      }
+    });
+  }
+}
+
+// ---------- TradeDesk Signals ----------
+
+export type SignalMark = {
+  time: number;
+  side: "long" | "short";
+  label: string; // short strategy code: PB, BO, RV, X
+  high: number;
+  low: number;
+  /** finished result in R (undefined while running) */
+  r?: number;
+};
+export type SignalLevels = { time: number; side: "long" | "short"; entry: number; stop: number; tp1: number; tp2: number; label: string };
+
+/** Arrows under / over the signal bars, their results, and a position box for the latest running setup. */
+export class SignalMarkers extends Base {
+  private marks: SignalMark[] = [];
+  private levels: SignalLevels | null = null;
+  private visible = true;
+  constructor() {
+    super("top", true);
+  }
+  setData(marks: SignalMark[], levels: SignalLevels | null) {
+    this.marks = marks;
+    this.levels = levels;
+    this.update();
+  }
+  setVisible(v: boolean) {
+    this.visible = v;
+    this.update();
+  }
+
+  protected paint(target: CanvasRenderingTarget2D) {
+    const { chart, series } = this;
+    if (!chart || !series || !this.visible) return;
+    const ts = chart.timeScale();
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const L = this.levels;
+      if (L) {
+        const x0 = ts.timeToCoordinate(L.time as UTCTimestamp);
+        const y = (p: number) => series.priceToCoordinate(p);
+        const ye = y(L.entry), ys = y(L.stop), y1 = y(L.tp1), y2 = y(L.tp2);
+        if (x0 !== null && ye !== null && ys !== null && y1 !== null && y2 !== null) {
+          const right = mediaSize.width - 4;
+          // at least 140 px wide so the levels stay readable when the setup is on the last bars
+          const left = Math.max(0, Math.min(x0, right - 140));
+          ctx.fillStyle = "rgba(239,68,68,0.12)";
+          ctx.fillRect(left, Math.min(ye, ys), right - left, Math.abs(ys - ye));
+          ctx.fillStyle = "rgba(16,185,129,0.12)";
+          ctx.fillRect(left, Math.min(ye, y2), right - left, Math.abs(y2 - ye));
+          const line = (yy: number, color: string, dash: number[], text: string) => {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.setLineDash(dash);
+            ctx.beginPath();
+            ctx.moveTo(left, Math.round(yy) + 0.5);
+            ctx.lineTo(right, Math.round(yy) + 0.5);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = "10px sans-serif";
+            ctx.fillStyle = color;
+            ctx.textAlign = "right";
+            ctx.fillText(text, right - 2, yy - 3);
+          };
+          line(ye, "#a1a1aa", [], `${L.label} entry`);
+          line(ys, "#ef4444", [4, 3], "Stop");
+          line(y1, "#10b981", [4, 3], "TP1");
+          line(y2, "#10b981", [], "TP2");
+        }
+      }
+      ctx.textAlign = "center";
+      // labels only when bars are wide enough to read them
+      const vr = ts.getVisibleLogicalRange();
+      const spacing = vr ? mediaSize.width / Math.max(1, vr.to - vr.from) : 6;
+      const showText = spacing >= 6;
+      const size = spacing >= 5 ? 6 : 4;
+      for (const m of this.marks) {
+        const x = ts.timeToCoordinate(m.time as UTCTimestamp);
+        if (x === null || x < -20 || x > mediaSize.width + 20) continue;
+        const long = m.side === "long";
+        const py = series.priceToCoordinate(long ? m.low : m.high);
+        if (py === null) continue;
+        const color = long ? "#10b981" : "#ef4444";
+        const tip = long ? py + 6 : py - 6;
+        const dir = long ? 1 : -1;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x, tip);
+        ctx.lineTo(x - size, tip + dir * (size + 3));
+        ctx.lineTo(x + size, tip + dir * (size + 3));
+        ctx.closePath();
+        ctx.fill();
+        if (!showText) continue;
+        ctx.font = "bold 9px sans-serif";
+        const ty = tip + dir * 19;
+        ctx.fillText(m.label, x, ty + (long ? 0 : 6));
+        if (m.r !== undefined) {
+          ctx.font = "9px sans-serif";
+          ctx.fillStyle = m.r > 0 ? "#34d399" : m.r < 0 ? "#f87171" : "#a1a1aa";
+          ctx.fillText(`${m.r > 0 ? "+" : ""}${m.r.toFixed(1)}R`, x, ty + dir * 11 + (long ? 0 : 6));
+        }
       }
     });
   }
