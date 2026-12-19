@@ -23,7 +23,8 @@ import {
 import { INTERVALS, fetchCandles, formatPrice, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { candleStep, defOf, instanceTitle, paramsOf, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
 import { CloudFill, SdLayer, SignalMarkers, VolumeProfile, type SignalLevels, type SignalMark } from "@/lib/chartPrimitives";
-import { biasOutputs, loadBiasCandles, sdOverlay } from "@/lib/sdChart";
+import { biasOutputs, loadBiasCandles, sdOverlay, sdParamsFrom } from "@/lib/sdChart";
+import { masterPlan, type MasterPlan } from "@/lib/sdMaster";
 import type { BiasInput } from "@/lib/sd";
 import { detectAll, simulate, type Strategy } from "@/lib/signals/engine";
 import type { Instrument } from "@/lib/markets";
@@ -184,6 +185,8 @@ export default function PriceChart({
   const current = useRef(indicators);
   // Monthly / weekly / daily / 4H candles for the Supply & Demand indicator's bias and key levels.
   const htf = useRef<{ key: string; candles: BiasInput }>({ key: "", candles: {} });
+  // The one S&D plan for this market (same on every timeframe); undefined while loading.
+  const master = useRef<{ key: string; plan?: MasterPlan | null }>({ key: "" });
 
   const [error, setError] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -273,11 +276,11 @@ export default function PriceChart({
       }
       if (r.sd) {
         const closedN = d.length - 1;
-        const key = `${closedN}|${d[closedN - 1]?.time}|${d[closedN - 1]?.close}|${JSON.stringify(params)}|${htf.current.key}`;
+        const key = `${closedN}|${d[closedN - 1]?.time}|${d[closedN - 1]?.close}|${JSON.stringify(params)}|${htf.current.key}|${master.current.key}`;
         if (key !== r.sdKey) {
           r.sdKey = key;
           r.series.__sd?.setData(d.map((c) => ({ time: t(c), value: c.close })));
-          const o = sdOverlay(d, params, htf.current.candles);
+          const o = sdOverlay(d, params, htf.current.candles, master.current.plan);
           r.sd.setData(o.drawing);
           r.signals?.setData(o.marks, o.levels);
           r.sdOut = {
@@ -607,6 +610,32 @@ export default function PriceChart({
       window.clearInterval(timer);
     };
   }, [needsHtf, symbol, source, interval, renderIndicators]);
+
+  // The market's one S&D plan across 4H / 1H / 30M / 15M, refreshed every 5 minutes.
+  const sdInst = indicators.find((i) => defOf(i.type).sd);
+  const sdParamsKey = sdInst ? JSON.stringify(sdParamsFrom(paramsOf(sdInst))) : "";
+  useEffect(() => {
+    if (!sdParamsKey) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const plan = await masterPlan(source === "binance" ? "crypto" : "forex", symbol, JSON.parse(sdParamsKey));
+        if (cancelled) return;
+        master.current = { key: `${symbol}|${plan.at}`, plan };
+      } catch {
+        if (cancelled) return;
+        master.current = { key: `${symbol}|failed`, plan: undefined };
+      }
+      renderIndicators();
+    };
+    master.current = { key: "" };
+    load();
+    const timer = window.setInterval(load, 5 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [sdParamsKey, symbol, source, renderIndicators]);
 
   // Chart type: style the candle series or swap in a bar / line / area series.
   useEffect(() => {

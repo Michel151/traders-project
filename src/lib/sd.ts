@@ -761,6 +761,10 @@ export type SdPlan = {
   rr: number;
   targetLabel: string;
   zone: Zone;
+  /** how clear the plan is (0-100): bias, zone timeframe, freshness, RR, OTE, distance */
+  score: number;
+  withBias: boolean;
+  notes: string[];
 };
 
 /**
@@ -815,9 +819,32 @@ export function sdPlan(
       continue;
     }
     const risk = Math.abs(entry - tl.stop);
-    plans.push({ side: long ? "long" : "short", entry, stop: tl.stop, target: tl.target, be: long ? entry + p.beAtR * risk : entry - p.beAtR * risk, rr: tl.rr, targetLabel: tl.targetLabel, zone: z });
+    const withBias = dir === "any" || dir === (long ? "bullish" : "bearish");
+    const notes: string[] = [];
+    let score = 50 + (withBias ? 20 : -10);
+    if (z.tf === "Daily") score += 15;
+    else if (z.tf === "4H") score += 10;
+    if (z.tf) notes.push(`${z.tf} ${z.kind} zone`);
+    if (z.firstTouchIndex === undefined) {
+      score += 5;
+      notes.push("fresh zone");
+    }
+    if (leg && leg.dir === (long ? "up" : "down")) {
+      const o1 = fibPrice(leg, 0.618), o2 = fibPrice(leg, 0.786);
+      if (z.bottom <= Math.max(o1, o2) && z.top >= Math.min(o1, o2)) {
+        score += 5;
+        notes.push("lines up with the OTE");
+      }
+    }
+    if (levels.some((l) => l.price >= z.bottom - 0.2 * a && l.price <= z.top + 0.2 * a)) {
+      score += 5;
+      notes.push("key level in the zone");
+    }
+    score += Math.min(10, Math.round((tl.rr - p.minRR) * 3));
+    score -= Math.min(20, Math.round((Math.abs(price - entry) / a) * 2));
+    plans.push({ side: long ? "long" : "short", entry, stop: tl.stop, target: tl.target, be: long ? entry + p.beAtR * risk : entry - p.beAtR * risk, rr: tl.rr, targetLabel: tl.targetLabel, zone: z, score, withBias, notes });
   }
-  // the zone closest to price comes first
-  plans.sort((x, y) => Math.abs(price - x.entry) - Math.abs(price - y.entry));
+  // the clearest plan first
+  plans.sort((x, y) => y.score - x.score);
   return plans[0] ?? null;
 }

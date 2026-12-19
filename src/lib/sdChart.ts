@@ -5,6 +5,7 @@ import type { SignalLevels, SignalMark, SdDrawing } from "./chartPrimitives";
 import { formatPrice } from "./binance";
 import { autoTrendline, biasModel, fibPrice, followSd, keyLevels, projectZones, sdPlan, sdSetups, structure, type Bias, type BiasInput, type SdParams } from "./sd";
 import { biasCandlesFor } from "./signals/scan";
+import { TF_NAME, type MasterPlan } from "./sdMaster";
 
 /** Monthly, weekly, daily and 4H candles (only those at or above the chart's timeframe). */
 export const loadBiasCandles = (source: "binance" | "yahoo", symbol: string, chartTf: Interval): Promise<BiasInput> => biasCandlesFor(source === "binance" ? "crypto" : "forex", symbol, chartTf);
@@ -39,7 +40,8 @@ export const biasOutputs = (b: Bias | null): Record<string, number[]> => {
 };
 
 /** Everything the S&D indicator draws, from the chart candles (last one still forming) and higher-timeframe candles. */
-export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput): SdOverlay {
+/** `master`: the one plan for this market across 4H/1H/30M/15M (undefined while it loads: this chart's own plan is shown). */
+export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput, master?: MasterPlan | null): SdOverlay {
   const empty: SdOverlay = {
     drawing: {
       zones: [],
@@ -188,8 +190,15 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
       }
     }
   }
+  // the same plan on every timeframe: the clearest one across 4H / 1H / 30M / 15M
+  if ((p.plan ?? 1) && master) {
+    out.levels = masterLevels(master, end.time, sp.beAtR);
+  } else if (!(p.plan ?? 1)) {
+    // plan card off: keep only the lines of a trade running on this chart
+    if (out.levels) out.levels = { ...out.levels, panel: undefined };
+  }
   // no trade running: the plan for the next one (limit order at the nearest valid zone)
-  if (!out.levels && (p.plan ?? 1)) {
+  else if (!out.levels) {
     const dir = !sp.useBias ? "any" : bm && bm.now.parts.length ? bm.now.dir : st.trend[closed.length - 1] === "up" ? "bullish" : st.trend[closed.length - 1] === "down" ? "bearish" : "neutral";
     const why: Record<string, number> = {};
     const plan = sdPlan(closed, sp, dir, st, levels, why, htfZones);
@@ -256,4 +265,27 @@ function planLevels(side: "long" | "short", entry: number, stop: number, be: num
       ],
     },
   };
+}
+
+/** Lines and card for the market's one plan (or why there is none). */
+function masterLevels(m: MasterPlan, time: number, beR: number): SignalLevels {
+  if (m.kind === "none" || m.side === undefined || m.entry === undefined || m.stop === undefined || m.target === undefined || m.be === undefined) {
+    return {
+      time,
+      side: "long",
+      entry: 0,
+      stop: 0,
+      tp1: 0,
+      tp2: 0,
+      label: "",
+      panelOnly: true,
+      panel: { title: "NO TRADE · waiting", color: "#a1a1aa", rows: [{ k: "Why", v: m.why ?? "no valid setup" }] },
+    };
+  }
+  const tf = m.tf ? TF_NAME[m.tf] : "";
+  const state = m.kind === "running" ? (m.armed ? `running on ${tf}, stop at BE` : `running on ${tf}`) : `plan from ${tf} · limit`;
+  const L = planLevels(m.side, m.entry, m.stop, m.be, m.target, m.rr ?? 0, m.targetLabel ?? "", time, state, beR, m.kind === "plan");
+  L.panel?.rows.push({ k: "Zone", v: m.zoneText ?? "" });
+  if (m.kind === "plan" && m.withBias === false) L.panel?.rows.push({ k: "Note", v: "against the bias", color: "#fbbf24" });
+  return L;
 }

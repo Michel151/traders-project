@@ -4,8 +4,9 @@ import { cotStats, dollarRead, topTraderRead } from "@/lib/flows/calc";
 import type { Dollar, SmartMoney } from "@/lib/flows/types";
 import type { CalEvent } from "@/lib/news/events";
 import { FOREX_UNIVERSE, cryptoUniverse, pool } from "@/lib/screener";
-import { biasModel, keyLevels, projectZones, sdPlan, sdSetups, structure, SD_DEFAULTS, type BiasInput, type BiasTf, type Zone } from "@/lib/sd";
+import { biasModel, keyLevels, projectZones, sdSetups, structure, SD_DEFAULTS, type BiasInput, type BiasTf, type Zone } from "@/lib/sd";
 import { formatPrice } from "@/lib/binance";
+import { masterPlan } from "@/lib/sdMaster";
 import {
   HTF,
   backtest,
@@ -214,14 +215,14 @@ export async function scan(opts: {
       const withVol = it.market === "crypto";
       out.backtest[it.market].push(backtest(c.slice(0, -1), withVol));
       const last = c.length - 1; // still forming
-      const found = [];
+      const found: { st: Setup & { index: number; planTf?: SigTf }; o: Outcome }[] = [];
       for (const st of detectAll(c, withVol, last, last - LOOKBACK)) {
         const o = simulate(st, c.slice(st.index + 1, last + 1));
         if (o.status === "open" || o.status === "tp1") found.push({ st, o });
       }
       // Supply & demand: needs the Monthly/Weekly/Daily/4H candles (bias, key levels, 4H / Daily zones)
       const closed = c.slice(0, last);
-      const sdFound: { st: Setup & { index: number }; o: Outcome }[] = [];
+      const sdFound: { st: Setup & { index: number; planTf?: SigTf }; o: Outcome }[] = [];
       const htf = await biasCandlesFor(it.market, it.symbol, tf);
       const bm = Object.keys(htf).length ? biasModel(htf) : undefined;
       const levels = keyLevels(closed, { "1M": htf["1M"], "1w": htf["1w"], "1d": htf["1d"] });
@@ -245,25 +246,26 @@ export async function scan(opts: {
         const o = simulate(st, c.slice(s.index + 1, last + 1));
         if (o.status === "open" || o.status === "tp1") sdFound.push({ st, o });
       }
-      // nothing running: the trading plan (limit order at the nearest valid zone) as a pending signal
+      // nothing running: the market's one trading plan (clearest across 4H / 1H / 30M / 15M) as a pending limit order
       if (!sdFound.length) {
-        const dir = bm && bm.now.parts.length ? bm.now.dir : sdSt.trend[closed.length - 1] === "up" ? "bullish" : sdSt.trend[closed.length - 1] === "down" ? "bearish" : "neutral";
-        const plan = sdPlan(closed, SD_DEFAULTS, dir, sdSt, levels, {}, htfZones);
-        if (plan) {
-          const against = dir !== "neutral" && dir !== (plan.side === "long" ? "bullish" : "bearish");
+        const m = await masterPlan(it.market, it.symbol).catch(() => null);
+        if (m && m.kind === "plan" && m.tf && m.side && m.entry !== undefined && m.stop !== undefined && m.target !== undefined && m.be !== undefined) {
+          const sec = TF_SEC[m.tf];
+          const against = m.withBias === false;
           sdFound.push({
             st: {
               strategy: "sd",
-              side: plan.side,
-              barTime: closed[closed.length - 1].time,
-              entry: plan.entry,
-              stop: plan.stop,
-              tp1: plan.be,
-              tp2: plan.target,
-              reasons: [`Limit ${plan.side === "long" ? "buy" : "sell"} at the ${zoneText(plan.zone)}, target ${plan.targetLabel} (RR 1:${plan.rr.toFixed(1)})`],
-              warnings: against ? [`Against the ${dir} bias: ${plan.zone.tf} zone with this chart turned ${plan.side === "long" ? "up" : "down"}`] : dir === "neutral" ? ["Higher timeframes are mixed"] : [],
-              baseScore: 50 + (plan.zone.tf ? 8 : 0) + Math.min(10, Math.round((plan.rr - SD_DEFAULTS.minRR) * 4)) - (against ? 8 : 0),
+              side: m.side,
+              barTime: Math.floor(m.at / 1000 / sec) * sec - sec,
+              entry: m.entry,
+              stop: m.stop,
+              tp1: m.be,
+              tp2: m.target,
+              reasons: [`Limit ${m.side === "long" ? "buy" : "sell"} at the ${m.zoneText}, target ${m.targetLabel} (RR 1:${(m.rr ?? 0).toFixed(1)})`, ...m.notes],
+              warnings: against ? [`Against the ${m.bias?.dir ?? ""} bias: allowed because a 4H / Daily zone held and the chart turned`] : [],
+              baseScore: Math.max(0, Math.min(100, m.score ?? 50)),
               pending: true,
+              planTf: m.tf as SigTf,
               index: closed.length - 1,
             },
             o: { status: "open", r: 0, tp1Hit: false, bars: 0, filled: false },
@@ -283,13 +285,13 @@ export async function scan(opts: {
       for (const { st, o } of found) {
         const sc = scoreSetup(st, { ...base, htfTrend, htfName: HTF[tf].name });
         out.signals.push({
-          id: st.pending ? `${it.symbol}|${tf}|sd-plan|${st.side}|${st.entry}` : `${it.symbol}|${tf}|${st.strategy}|${st.side}|${st.barTime}`,
+          id: st.pending ? `${it.symbol}|sd-plan|${st.side}|${st.entry}` : `${it.symbol}|${tf}|${st.strategy}|${st.side}|${st.barTime}`,
           pending: st.pending,
           symbol: it.symbol,
           code: it.code,
           label: it.label,
           market: it.market,
-          tf,
+          tf: st.planTf ?? tf,
           side: st.side,
           strategy: st.strategy,
           barTime: st.barTime,
