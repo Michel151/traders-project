@@ -9,7 +9,7 @@ export type SmartAlertSettings = {
   tfs: SigTf[];
   markets: SigMarket[];
   cryptoTop: number;
-  signals: { enabled: boolean; minScore: number; strategies: Strategy[]; watchlistOnly: boolean; sdAdded?: boolean };
+  signals: { enabled: boolean; minScore: number; strategies: Strategy[]; watchlistOnly: boolean; sdOnly?: boolean };
   events: { enabled: boolean; impact: "High" | "Medium"; currencies: string[]; minutesBefore: number };
   delivery: { browser: boolean; sound: boolean; telegram: { enabled: boolean; botToken: string; chatId: string } };
 };
@@ -19,7 +19,7 @@ export const DEFAULT_SETTINGS: SmartAlertSettings = {
   tfs: ["4h"],
   markets: ["crypto", "forex"],
   cryptoTop: 30,
-  signals: { enabled: true, minScore: 65, strategies: ["pullback", "breakout", "reversal", "cross", "sd"], watchlistOnly: false },
+  signals: { enabled: true, minScore: 65, strategies: ["sd"], watchlistOnly: false },
   events: { enabled: true, impact: "High", currencies: [], minutesBefore: 15 },
   delivery: { browser: true, sound: true, telegram: { enabled: false, botToken: "", chatId: "" } },
 };
@@ -35,13 +35,8 @@ export function loadSettings(): SmartAlertSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...s,
-      // S&D arrived later: switch it on once for settings saved before it existed
-      signals: {
-        ...DEFAULT_SETTINGS.signals,
-        ...s.signals,
-        strategies: s.signals?.sdAdded || !s.signals?.strategies ? (s.signals?.strategies ?? DEFAULT_SETTINGS.signals.strategies) : [...new Set([...s.signals.strategies, "sd"])],
-        sdAdded: true,
-      },
+      // alerts switched to your Supply & demand strategy only: applied once to settings saved before that
+      signals: { ...DEFAULT_SETTINGS.signals, ...s.signals, ...(s.signals?.sdOnly ? {} : { strategies: ["sd"] }), sdOnly: true },
       events: { ...DEFAULT_SETTINGS.events, ...s.events },
       delivery: { ...DEFAULT_SETTINGS.delivery, ...s.delivery, telegram: { ...DEFAULT_SETTINGS.delivery.telegram, ...s.delivery?.telegram } },
     };

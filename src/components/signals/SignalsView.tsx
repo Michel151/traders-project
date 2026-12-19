@@ -12,9 +12,9 @@ import SignalHistory from "@/components/signals/SignalHistory";
 import SmartAlertsPanel from "@/components/signals/SmartAlertsPanel";
 import StatsTable from "@/components/signals/StatsTable";
 
-type Prefs = { tf: SigTf; markets: SigMarket[]; cryptoTop: number; minGrade: "C" | "B" | "A"; side: "all" | "long" | "short"; strategy: "all" | Strategy; market: "all" | SigMarket };
+type Prefs = { tf: SigTf; markets: SigMarket[]; cryptoTop: number; minGrade: "C" | "B" | "A"; side: "all" | "long" | "short"; strategy: "all" | Strategy; market: "all" | SigMarket; sdDefault?: boolean };
 const PREFS_KEY = "tradedesk.signals.prefs.v1";
-const DEFAULT_PREFS: Prefs = { tf: "4h", markets: ["crypto", "forex"], cryptoTop: 30, minGrade: "C", side: "all", strategy: "all", market: "all" };
+const DEFAULT_PREFS: Prefs = { tf: "4h", markets: ["crypto", "forex"], cryptoTop: 30, minGrade: "C", side: "all", strategy: "sd", market: "all", sdDefault: true };
 const TFS: SigTf[] = ["15m", "30m", "1h", "4h", "1d"];
 type Tab = "active" | "history" | "alerts";
 
@@ -22,7 +22,9 @@ const GRADE_STYLE: Record<string, string> = { A: "bg-emerald-500 text-zinc-950",
 
 function loadPrefs(): Prefs {
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
+    // your Supply & demand strategy became the default filter: apply it once to older saved prefs
+    return { ...DEFAULT_PREFS, ...saved, ...(saved.sdDefault ? {} : { strategy: "sd", sdDefault: true }) };
   } catch {
     return DEFAULT_PREFS;
   }
