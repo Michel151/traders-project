@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import Nav from "@/components/Nav";
 import SmartAlertsEngine from "@/components/signals/SmartAlertsEngine";
+import PlanTracker from "@/components/journal/PlanTracker";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -22,6 +23,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </Suspense>
         {children}
         <SmartAlertsEngine />
+        <PlanTracker />
       </body>
     </html>
   );

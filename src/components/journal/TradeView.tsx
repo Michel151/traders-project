@@ -80,8 +80,14 @@ export default function TradeView() {
         </Link>
         <h1 className="text-xl font-semibold">{t.symbol}</h1>
         <span className={`rounded px-2 py-0.5 text-xs font-medium uppercase ${t.side === "long" ? "bg-emerald-900/60 text-emerald-300" : "bg-red-900/60 text-red-300"}`}>{t.side}</span>
+        {t.plan && (
+          <span className="rounded bg-sky-950 px-2 py-0.5 text-xs text-sky-300" title="Logged from the S&D plan. TradeDesk follows the chart and fills in the result.">
+            S&D plan · {t.plan.status === "waiting" ? "waiting for the limit" : t.plan.status === "open" ? (t.plan.beMoved ? "running, stop at entry" : "running") : t.plan.status === "missed" ? "not filled" : "closed"}
+            {t.plan.auto && (t.plan.status === "waiting" || t.plan.status === "open") ? " · auto tracked" : ""}
+          </span>
+        )}
         {pnl === undefined ? (
-          <span className="rounded bg-amber-900/50 px-2 py-0.5 text-xs text-amber-300">Open</span>
+          t.plan?.status === "waiting" || t.plan?.status === "missed" ? null : <span className="rounded bg-amber-900/50 px-2 py-0.5 text-xs text-amber-300">Open</span>
         ) : (
           <span className={`font-mono text-lg ${pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
             {money(pnl)}

@@ -38,6 +38,19 @@ export type Trade = {
   followedPlan?: boolean;
   checklist?: string[]; // playbook rules that were met when taking the trade
   riskAmount?: number; // planned risk in account currency (from the risk calculator)
+  /** logged from an S&D plan: tracked automatically until it closes */
+  plan?: TradePlan;
+};
+
+export type TradePlan = {
+  tf: string; // entry timeframe: 15m, 30m, 1h, 4h
+  be?: number; // stop moves to entry once price reaches this
+  rr?: number;
+  zone?: string;
+  loggedAt: number; // ms
+  status: "waiting" | "open" | "closed" | "missed";
+  auto: boolean; // fill in the result from the chart
+  beMoved?: boolean;
 };
 
 export const EMOTIONS = ["Calm", "Confident", "Patient", "FOMO", "Fearful", "Greedy", "Revenge", "Bored", "Tired"];
@@ -108,7 +121,8 @@ export function stats(trades: Trade[]) {
   const rs = closed.map(tradeR).filter((r): r is number => r !== undefined);
   return {
     total: trades.length,
-    open: trades.length - closed.length,
+    // logged plans still waiting for their limit (or never filled) are not open trades
+    open: trades.filter((t) => tradePnl(t) === undefined && t.plan?.status !== "waiting" && t.plan?.status !== "missed").length,
     closed: closed.length,
     netPnl: grossWin - grossLoss,
     winRate: closed.length ? (wins.length / closed.length) * 100 : 0,

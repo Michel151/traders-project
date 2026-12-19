@@ -131,6 +131,9 @@ Requires Node.js 20 or newer.
   (entry, SL, TP, BE), and Signals lists the plan as a pending limit order until price fills it or misses it.
   Signals > S&D backtest runs the rules over the top 10/20/30 Binance pairs for 30/90/180 days on 15m-4H and
   reports win rate, R, profit factor and drawdown by timeframe, zone, bias, side and pair (`src/lib/sdBacktest.ts`).
+  "Log plan" (chart legend) and "Log to journal" (Signals card) save the plan to the journal with a chart
+  snapshot, sized from the journal account's risk %. TradeDesk then follows it on the chart (waiting for the
+  limit, open, stop at break-even, closed at target/stop/BE or not filled) and fills in the exit (`src/lib/planJournal.ts`).
 - **Smart alerts** (Signals > Smart alerts): automatic scans after each candle close, alerts for new
   signals above a score (optionally watchlist only), reminders before high-impact news, delivered as desktop
   notifications, sound and Telegram (your own bot token, kept in the browser). Runs while TradeDesk is open

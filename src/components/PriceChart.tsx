@@ -20,6 +20,7 @@ import {
   type SeriesType,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { logPlan } from "@/lib/planJournal";
 import { INTERVALS, fetchCandles, formatPrice, priceDigits, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { candleStep, defOf, instanceTitle, paramsOf, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
 import { CloudFill, SdLayer, SignalMarkers, VolumeProfile, type SignalLevels, type SignalMark } from "@/lib/chartPrimitives";
@@ -701,9 +702,10 @@ export default function PriceChart({
     c.setCrosshairPosition(d[lo].close, d[lo].time as UTCTimestamp, cs);
   }, [syncTime]);
 
-  async function snapshot() {
+  /** The chart as an image, drawings and title included. */
+  async function snapshotCanvas(): Promise<HTMLCanvasElement | null> {
     const c = chart.current;
-    if (!c) return;
+    if (!c) return null;
     const canvas = c.takeScreenshot();
     const ctx = canvas.getContext("2d");
     const svgEl = wrap.current?.querySelector("svg.absolute") as SVGSVGElement | null;
@@ -722,6 +724,12 @@ export default function PriceChart({
       ctx.fillStyle = "#e4e4e7";
       ctx.fillText(`${instrument.label} · ${interval} · ${formatDateTime(prefs.tz, Math.floor(Date.now() / 1000))}`, 12, 22);
     }
+    return canvas;
+  }
+
+  async function snapshot() {
+    const canvas = await snapshotCanvas();
+    if (!canvas) return;
     const a = document.createElement("a");
     a.href = canvas.toDataURL("image/png");
     a.download = `${instrument.label.replace("/", "")}-${interval}-${new Date().toISOString().slice(0, 16).replace(":", "")}.png`;
@@ -1008,6 +1016,38 @@ export default function PriceChart({
     onAlertsChange((all) => [...all, a]);
   }
 
+  // ---- log the S&D plan to the journal (with a chart snapshot); the result is filled in when it closes ----
+  const [logMsg, setLogMsg] = useState<string | null>(null);
+  async function logMasterPlan() {
+    const m = master.current.plan;
+    const say = (t: string) => {
+      setLogMsg(t);
+      setTimeout(() => setLogMsg((x) => (x === t ? null : x)), 4000);
+    };
+    if (!m || m.kind === "none" || !m.side || m.entry === undefined || m.stop === undefined || m.target === undefined || !m.tf) return say(m === undefined ? "Plan still loading" : "No plan to log right now");
+    const canvas = await snapshotCanvas();
+    const blob = canvas ? await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png")) : null;
+    const { existed } = await logPlan(
+      {
+        market: instrument.source === "binance" ? "crypto" : "forex",
+        chartId: instrument.id,
+        side: m.side,
+        entry: m.entry,
+        stop: m.stop,
+        target: m.target,
+        be: m.be,
+        rr: m.rr,
+        tf: m.tf,
+        zone: m.zoneText,
+        targetLabel: m.targetLabel,
+        notes: m.notes,
+        pending: m.kind === "plan",
+      },
+      blob ?? undefined,
+    );
+    say(existed ? "Already in the journal" : "Logged to journal ✓");
+  }
+
   // ---- indicator list actions ----
   const update = (inst: IndicatorInstance) => onIndicatorsChange(indicators.map((i) => (i.id === inst.id ? inst : i)));
   const remove = (id: string) => onIndicatorsChange(indicators.filter((i) => i.id !== id));
@@ -1073,6 +1113,18 @@ export default function PriceChart({
                   </>
                 )}
               </span>
+            )}
+            {def.sd && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void logMasterPlan();
+                }}
+                title="Log this S&D plan to the journal with a chart snapshot. The result is filled in automatically when it closes."
+                className="rounded border border-zinc-700 px-1.5 text-[11px] text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50"
+              >
+                {logMsg ?? "Log plan"}
+              </button>
             )}
             {def.signals && outputs.__trades && (
               <span className="text-zinc-400" title="Finished setups on this chart: win rate and total result in R (half at TP1, rest at TP2)">

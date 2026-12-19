@@ -8,6 +8,7 @@ import { openSignalOnChart } from "@/lib/signals/chart";
 import { STRATEGIES, STRATEGY_LABEL, TF_SECONDS, grade, type BtStat, type SigTf, type Strategy } from "@/lib/signals/engine";
 import { loadLastRuns, runSignals, type LastRuns } from "@/lib/signals/runner";
 import type { SigMarket, TradeSignal } from "@/lib/signals/scan";
+import { logPlan } from "@/lib/planJournal";
 import SdBacktestPanel from "@/components/signals/SdBacktestPanel";
 import SignalHistory from "@/components/signals/SignalHistory";
 import SmartAlertsPanel from "@/components/signals/SmartAlertsPanel";
@@ -54,6 +55,7 @@ function Progress({ s }: { s: TradeSignal }) {
 
 function SignalCard({ s, now, onChart }: { s: TradeSignal; now: number; onChart: (s: TradeSignal) => void }) {
   const [open, setOpen] = useState(false);
+  const [logged, setLogged] = useState<string | null>(null);
   const g = grade(s.score);
   const riskPct = (Math.abs(s.entry - s.stop) / s.entry) * 100;
   const move = ((s.price ?? s.entry) / s.entry - 1) * 100 * (s.side === "long" ? 1 : -1);
@@ -76,6 +78,30 @@ function SignalCard({ s, now, onChart }: { s: TradeSignal; now: number; onChart:
         {s.outcome?.tp1Hit && <span className="rounded bg-emerald-900/60 px-1.5 py-0.5 text-[11px] text-emerald-300">{sd ? "BE level reached, stop at entry" : "TP1 hit, stop at entry"}</span>}
         <div className="ml-auto flex items-center gap-2">
           <span className="font-mono text-xs text-zinc-400">score {s.score}</span>
+          {sd && (
+            <button
+              onClick={async () => {
+                const { existed } = await logPlan({
+                  market: s.market,
+                  chartId: s.symbol,
+                  side: s.side,
+                  entry: s.entry,
+                  stop: s.stop,
+                  target: s.tp2,
+                  be: s.tp1,
+                  rr: Math.abs(s.tp2 - s.entry) / Math.abs(s.entry - s.stop),
+                  tf: s.tf,
+                  notes: s.reasons,
+                  pending: !!s.pending && !s.outcome?.filled,
+                });
+                setLogged(existed ? "Already logged" : "Logged ✓");
+              }}
+              title="Log to the journal. The result is filled in automatically when the trade closes."
+              className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-900"
+            >
+              {logged ?? "Log to journal"}
+            </button>
+          )}
           <button onClick={() => onChart(s)} className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-900">
             Chart
           </button>

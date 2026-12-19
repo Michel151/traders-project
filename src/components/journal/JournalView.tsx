@@ -610,7 +610,14 @@ export default function JournalView() {
                     <td className="px-3 py-2 text-zinc-300">{t.strategy ?? <span className="text-zinc-600">-</span>}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{t.quantity}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{t.entryPrice}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{t.exitPrice ?? <span className="text-amber-400">open</span>}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">{t.exitPrice ??
+                        (t.plan?.status === "waiting" ? (
+                          <span className="text-sky-400" title="Limit order from an S&D plan, not filled yet">waiting</span>
+                        ) : t.plan?.status === "missed" ? (
+                          <span className="text-zinc-500" title="Price reached the target before the limit filled">not filled</span>
+                        ) : (
+                          <span className="text-amber-400">open</span>
+                        ))}</td>
                     <td className={`px-3 py-2 text-right font-mono tabular-nums ${pnl === undefined ? "" : pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                       {pnl === undefined ? "-" : money(pnl)}
                     </td>
