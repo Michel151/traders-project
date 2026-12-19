@@ -14,7 +14,7 @@ commercial use or have tight limits. Revisit this list before TradeDesk is sold 
 | Stablecoin supply (Insights) | DefiLlama API | Free and open; check terms | DefiLlama Pro if limits are hit |
 | Economic calendar (News) | Forex Factory weekly JSON (nfs.faireconomy.media) | Unofficial feed, no licence for commercial use, no actual figures in the weekly file, blocks frequent fetching | Trading Economics API, Finnhub economic calendar, FinanceCalendar API, FMP |
 | News headlines (News) | Publishers' public RSS feeds (CoinDesk, Cointelegraph, FXStreet…) | Fine to show headlines with links for personal use; a paid product should check each publisher's terms | CryptoPanic API, Benzinga, NewsAPI, Finnhub news |
-| AI impact notes on news (planned) | Not built yet | Needs an AI model API (pay per use) | Claude API |
+| AI analysis of news and calendar predictions (News) | Claude API with your own key (pay per use, already paid) | About $0.01 to $0.15 per analysis with Opus 5.5; cheaper with Sonnet 5.5 or Haiku 5.5. For customers, decide who pays: one company key with limits per user, or customers bring their own key | Claude API (Anthropic) |
 | Crypto charts, futures data (Markets, Insights) | Binance public API and data-api.binance.vision | Free public market data; heavy server use can hit IP limits | Binance with own keys per region, Kaiko, CoinAPI |
 | Hashrate, fees, mempool (Insights) | mempool.space public API | Free; rate limited for heavy use | Self-hosted mempool instance, mempool.space enterprise |
 

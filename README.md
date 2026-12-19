@@ -80,6 +80,13 @@ Requires Node.js 20 or newer.
   Economic calendar for this week and next (Forex Factory weekly feed) in your own time zone, with impact
   and currency filters, a countdown to the next high-impact event, and for each event a plain-language
   "why it matters", which direction is good for the currency, and the pairs it moves (click to open the chart).
+- **AI analyst** (News page, uses the Claude API, pay per use): "AI analysis" on any headline (which assets
+  move, which way, how strongly, for how long, what to watch), an AI market briefing from the latest
+  headlines, an "AI prediction" for each calendar event (likely result vs forecast with beat / in-line / miss
+  scenarios, probabilities and the expected reaction per pair) and a week-ahead outlook. Pick the model
+  (Opus 5.5 default, Sonnet 5.5, Haiku 5.5) under AI settings. Each answer shows its approximate cost and is
+  cached, so opening it again is free. Key: paste it under AI settings (kept in your browser and sent only to
+  this app's server per request), or put `ANTHROPIC_API_KEY=...` in `.env.local` on the server.
 - **Crypto insights** (`/insights`): Fear & Greed gauge and history (alternative.me), US spot Bitcoin and
   Ether ETF flows with per-fund breakdown (TFTC/SoSoValue, Farside), Binance futures positioning (funding,
   open interest vs price, long/short accounts, taker buy/sell), on-chain data (BTC MVRV and active

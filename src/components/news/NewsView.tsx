@@ -4,6 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { explain, surprise, type CalEvent, type Impact } from "@/lib/news/events";
 import type { NewsItem } from "@/lib/news/tags";
+import { DEFAULT_AI, loadAi, saveAi, type AiSettings } from "@/lib/ai/client";
+import type { Briefing, EventPrediction, NewsAnalysis, WeekAhead } from "@/lib/ai/schemas";
+import { AiButton, AiError, AiSettingsDialog, BriefingCard, NewsAnalysisCard, PredictionCard, WeekCard, useAi } from "@/components/news/AiPanels";
 
 type Tab = "news" | "calendar";
 type Kind = "all" | "crypto" | "forex";
@@ -48,6 +51,11 @@ export default function NewsView() {
   const [topic, setTopic] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [ai, setAi] = useState<AiSettings>(DEFAULT_AI);
+  const [serverKey, setServerKey] = useState(false);
+  const [showAi, setShowAi] = useState(false);
+  const aiReady = Boolean(ai.apiKey) || serverKey;
+  const needKey = () => setShowAi(true);
 
   const load = useCallback(() => {
     setNews((s) => ({ ...s, loading: true }));
@@ -70,8 +78,13 @@ export default function NewsView() {
       // keep defaults
     }
     setTz(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    setAi(loadAi());
     load();
     /* eslint-enable react-hooks/set-state-in-effect */
+    fetch("/api/ai")
+      .then((r) => r.json())
+      .then((j) => setServerKey(Boolean(j.serverKey)))
+      .catch(() => {});
     const tick = window.setInterval(() => setNow(Date.now()), 30_000);
     const refresh = window.setInterval(load, 5 * 60_000);
     return () => {
@@ -151,6 +164,9 @@ export default function NewsView() {
           ))}
         </div>
         <div className="ml-auto flex items-center gap-3 text-xs text-zinc-500">
+          <button onClick={() => setShowAi(true)} className="rounded border border-violet-800/70 px-3 py-1.5 text-sm text-violet-200 hover:border-violet-500">
+            ✦ AI settings{aiReady ? "" : " (add key)"}
+          </button>
           {news.updated && <span>Updated {timeLabel(news.updated)}</span>}
           <button onClick={load} disabled={loading} className="rounded border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-900 disabled:opacity-50">
             {loading ? "Loading…" : "Refresh"}
@@ -176,6 +192,7 @@ export default function NewsView() {
       {prefs.tab === "news" ? (
         <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
           <div className="space-y-3">
+            <BriefingSection items={news.items} events={cal.events.filter((e) => e.impact === "High" && e.time > now)} settings={ai} ready={aiReady} needKey={needKey} hour={Math.floor(now / 3600_000)} />
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex rounded-md border border-zinc-800 p-0.5" role="group" aria-label="Market">
                 {(
@@ -219,33 +236,7 @@ export default function NewsView() {
 
             <ul className="divide-y divide-zinc-900 rounded-lg border border-zinc-800" data-testid="news-list">
               {shownNews.slice(0, 150).map((n) => (
-                <li key={n.id} className="px-4 py-3 hover:bg-zinc-900/40">
-                  <div className="mb-0.5 flex items-center gap-2 text-[11px] text-zinc-500">
-                    <span className={n.kind === "crypto" ? "text-amber-400/80" : n.kind === "macro" ? "text-sky-400/80" : "text-emerald-400/80"}>{n.source}</span>
-                    <span>·</span>
-                    <time dateTime={new Date(n.time).toISOString()} title={new Date(n.time).toLocaleString()}>
-                      {ago(n.time, now)}
-                    </time>
-                  </div>
-                  <a href={n.link} target="_blank" rel="noopener noreferrer" className="font-medium leading-snug hover:text-emerald-300">
-                    {n.title}
-                  </a>
-                  {n.summary && <p className="mt-1 line-clamp-2 text-xs text-zinc-400">{n.summary}</p>}
-                  {(n.assets.length > 0 || n.topics.length > 0) && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {n.assets.map((a) => (
-                        <button key={a} onClick={() => setAsset(a)} className={`rounded px-1.5 py-0.5 text-[10px] ${CRYPTO_TAGS.has(a) ? "bg-amber-900/30 text-amber-300" : "bg-emerald-900/30 text-emerald-300"}`}>
-                          {a}
-                        </button>
-                      ))}
-                      {n.topics.map((t) => (
-                        <button key={t} onClick={() => setTopic(t)} className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </li>
+                <NewsRow key={n.id} n={n} now={now} settings={ai} ready={aiReady} needKey={needKey} context={news.items} onAsset={setAsset} onTopic={setTopic} />
               ))}
               {shownNews.length === 0 && <li className="p-8 text-center text-sm text-zinc-500">{news.loading ? "Loading news…" : "No headlines match."}</li>}
             </ul>
@@ -287,7 +278,7 @@ export default function NewsView() {
                 {mentions.length === 0 && <li className="text-xs text-zinc-500">{news.loading ? "Loading…" : "No data yet."}</li>}
               </ul>
             </section>
-            <p className="px-1 text-[11px] text-zinc-600">Headlines link to the original publishers. Tags come from keywords, so a few may be off. AI impact notes are planned (paid source).</p>
+            <p className="px-1 text-[11px] text-zinc-600">Headlines link to the original publishers. Tags come from keywords, so a few may be off. Use ✦ AI analysis on any headline for an explanation of its impact.</p>
           </aside>
         </div>
       ) : (
@@ -328,6 +319,7 @@ export default function NewsView() {
               Hide past events
             </label>
           </div>
+          <WeekSection events={cal.events} news={news.items} settings={ai} ready={aiReady} needKey={needKey} />
           <p className="text-xs text-zinc-500">Times are in your time zone{tz ? ` (${tz})` : ""}. Click an event to see why it matters and which pairs it moves.</p>
 
           <div className="overflow-hidden rounded-lg border border-zinc-800" data-testid="calendar">
@@ -378,6 +370,7 @@ export default function NewsView() {
                                   </p>
                                 )}
                                 {x.riskNote && <p className="mt-1 text-xs text-zinc-500">{x.riskNote}</p>}
+                                <EventAi event={e} past={past} all={cal.events} news={news.items} settings={ai} ready={aiReady} needKey={needKey} />
                                 {x.pairs.length > 0 && (
                                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                     <span className="text-xs text-zinc-500">Pairs it moves:</span>
@@ -411,6 +404,19 @@ export default function NewsView() {
         </div>
       )}
 
+      {showAi && (
+        <AiSettingsDialog
+          settings={ai}
+          serverKey={serverKey}
+          onClose={() => setShowAi(false)}
+          onSave={(s) => {
+            saveAi(s);
+            setAi(s);
+            setShowAi(false);
+          }}
+        />
+      )}
+
       {!loading && errors.length > 0 && (
         <details className="rounded-lg border border-amber-900/50 bg-amber-950/20 p-3 text-xs text-amber-200/80">
           <summary className="cursor-pointer">Some sources could not be loaded ({errors.length})</summary>
@@ -427,4 +433,107 @@ export default function NewsView() {
 
 function FragmentRow({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
+}
+
+type AiProps = { settings: AiSettings; ready: boolean; needKey: () => void };
+/** Keep AI payloads small: only what the analyst needs. */
+const slim = (n: NewsItem) => ({ ...n, summary: n.summary?.slice(0, 220), link: "" });
+
+function NewsRow({ n, now, context, onAsset, onTopic, settings, ready, needKey }: AiProps & { n: NewsItem; now: number; context: NewsItem[]; onAsset: (a: string) => void; onTopic: (t: string) => void }) {
+  const { result, loading, error, run } = useAi<NewsAnalysis>("news", n.id, settings);
+  const go = () => (ready ? run({ item: slim(n), context: context.filter((x) => x.id !== n.id && Math.abs(x.time - n.time) < 2 * 86_400_000).slice(0, 15).map(slim) }) : needKey());
+  return (
+    <li className="px-4 py-3 hover:bg-zinc-900/40">
+      <div className="mb-0.5 flex items-center gap-2 text-[11px] text-zinc-500">
+        <span className={n.kind === "crypto" ? "text-amber-400/80" : n.kind === "macro" ? "text-sky-400/80" : "text-emerald-400/80"}>{n.source}</span>
+        <span>·</span>
+        <time dateTime={new Date(n.time).toISOString()} title={new Date(n.time).toLocaleString()}>
+          {ago(n.time, now)}
+        </time>
+        <span className="ml-auto">
+          <AiButton onClick={go} loading={loading} done={!!result} label="AI analysis" />
+        </span>
+      </div>
+      <a href={n.link} target="_blank" rel="noopener noreferrer" className="font-medium leading-snug hover:text-emerald-300">
+        {n.title}
+      </a>
+      {n.summary && <p className="mt-1 line-clamp-2 text-xs text-zinc-400">{n.summary}</p>}
+      {(n.assets.length > 0 || n.topics.length > 0) && (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {n.assets.map((a) => (
+            <button key={a} onClick={() => onAsset(a)} className={`rounded px-1.5 py-0.5 text-[10px] ${CRYPTO_TAGS.has(a) ? "bg-amber-900/30 text-amber-300" : "bg-emerald-900/30 text-emerald-300"}`}>
+              {a}
+            </button>
+          ))}
+          {n.topics.map((t) => (
+            <button key={t} onClick={() => onTopic(t)} className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+      <AiError error={error} />
+      {result && <NewsAnalysisCard r={result} />}
+    </li>
+  );
+}
+
+function BriefingSection({ items, events, hour, settings, ready, needKey }: AiProps & { items: NewsItem[]; events: CalEvent[]; hour: number }) {
+  const { result, loading, error, run } = useAi<Briefing>("briefing", String(hour), settings);
+  const [open, setOpen] = useState(true);
+  const go = () => (ready ? run({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, items: items.slice(0, 60).map(slim), events: events.slice(0, 15) }) : needKey());
+  return (
+    <section className="rounded-lg border border-violet-900/50 bg-violet-950/10 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-violet-200">✦ AI market briefing</h2>
+        <span className="text-xs text-zinc-500">Reads the latest {Math.min(60, items.length)} headlines and upcoming events.</span>
+        <span className="ml-auto flex items-center gap-2">
+          {result && (
+            <button onClick={() => setOpen((o) => !o)} className="text-xs text-zinc-500 hover:text-zinc-200">
+              {open ? "Hide" : "Show"}
+            </button>
+          )}
+          <AiButton onClick={go} loading={loading || items.length === 0} done={!!result} label="Write briefing" />
+        </span>
+      </div>
+      <AiError error={error} />
+      {result && open && <div className="mt-3">{<BriefingCard r={result} />}</div>}
+    </section>
+  );
+}
+
+function WeekSection({ events, news, settings, ready, needKey }: AiProps & { events: CalEvent[]; news: NewsItem[] }) {
+  const week = events.length ? new Date(events[0].time).toISOString().slice(0, 10) : "none";
+  const { result, loading, error, run } = useAi<WeekAhead>("week", `${week}|${events.length}`, settings);
+  const go = () => (ready ? run({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, events: events.filter((e) => e.impact === "High" || e.impact === "Medium").slice(0, 60), news: news.slice(0, 30).map(slim) }) : needKey());
+  return (
+    <section className="rounded-lg border border-violet-900/50 bg-violet-950/10 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-violet-200">✦ AI week-ahead outlook</h2>
+        <span className="text-xs text-zinc-500">Which events matter most, the likely result and the bias per currency.</span>
+        <span className="ml-auto">
+          <AiButton onClick={go} loading={loading || events.length === 0} done={!!result} label="Write outlook" />
+        </span>
+      </div>
+      <AiError error={error} />
+      {result && <div className="mt-3">{<WeekCard r={result} />}</div>}
+    </section>
+  );
+}
+
+function EventAi({ event, all, news, past, settings, ready, needKey }: AiProps & { event: CalEvent; all: CalEvent[]; news: NewsItem[]; past: boolean }) {
+  const { result, loading, error, run } = useAi<EventPrediction>("event", `${event.id}|${event.actual ?? ""}`, settings);
+  const go = () => {
+    if (!ready) return needKey();
+    const related = all.filter((x) => x.id !== event.id && (x.currency === event.currency || x.impact === "High"));
+    const ccyNews = news.filter((n) => n.assets.includes(event.currency) || n.kind === "macro");
+    run({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, event, related: related.slice(0, 25), news: (ccyNews.length >= 5 ? ccyNews : news).slice(0, 25).map(slim) });
+  };
+  return (
+    <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+      <AiButton onClick={go} loading={loading} done={!!result} label={past ? "AI review" : "AI prediction"} />
+      <AiError error={error} />
+      {result && <PredictionCard r={result} />}
+    </div>
+  );
 }
