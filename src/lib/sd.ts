@@ -681,7 +681,8 @@ export type SdPlan = {
  * The next trade by the rules when none is running: a limit order at the edge of the nearest fresh zone in the
  * bias direction (in discount / premium), stop behind the zone, target the next opposite level, RR at least minRR.
  */
-export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "neutral" | "any", st: Structure, levels: KeyLevel[] = []): SdPlan | null {
+export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "neutral" | "any", st: Structure, levels: KeyLevel[] = [], why: Record<string, number> = {}): SdPlan | null {
+  const no = (k: string) => (why[k] = (why[k] ?? 0) + 1);
   const i = c.length - 1;
   if (i < 30) return null;
   const a = st.atr[i];
@@ -694,10 +695,17 @@ export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "n
     const long = z.kind === "demand";
     if (dir !== "any" && dir !== (long ? "bullish" : "bearish")) continue;
     // price must still be on the right side of the zone (waiting for the pullback)
-    if (long ? price <= z.top : price >= z.bottom) continue;
-    if (p.needDiscount) {
-      if (!leg || leg.dir !== (long ? "up" : "down") || retracement(leg, (z.top + z.bottom) / 2) < 0.5) continue;
+    if (long ? price <= z.top : price >= z.bottom) {
+      no("inside");
+      continue;
     }
+    if (p.needDiscount) {
+      if (!leg || leg.dir !== (long ? "up" : "down") || retracement(leg, (z.top + z.bottom) / 2) < 0.5) {
+        no("discount");
+        continue;
+      }
+    }
+    no("candidate");
     let stopBase = long ? z.bottom : z.top;
     for (const s of st.swings)
       if (s.index + p.swingLen <= i && s.kind === (long ? "low" : "high") && (long ? s.price <= z.bottom && s.price >= z.bottom - a : s.price >= z.top && s.price <= z.top + a))
@@ -713,7 +721,10 @@ export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "n
     const first = opp.filter((o) => (long ? o.price > entry + 0.2 * a : o.price < entry - 0.2 * a)).sort((x, y) => (long ? x.price - y.price : y.price - x.price))[0];
     const target = first ? first.price : long ? entry + 3 * risk : entry - 3 * risk;
     const rr = Math.abs(target - entry) / risk;
-    if (rr < p.minRR) continue;
+    if (rr < p.minRR) {
+      no("rr");
+      continue;
+    }
     plans.push({ side: long ? "long" : "short", entry, stop, target, be: long ? entry + p.beAtR * risk : entry - p.beAtR * risk, rr, targetLabel: first ? first.label : "3R (no level ahead)", zone: z });
   }
   // the zone closest to price comes first

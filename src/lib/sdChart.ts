@@ -186,8 +186,36 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
   // no trade running: the plan for the next one (limit order at the nearest valid zone)
   if (!out.levels && (p.plan ?? 1)) {
     const dir = !sp.useBias ? "any" : bm && bm.now.parts.length ? bm.now.dir : st.trend[closed.length - 1] === "up" ? "bullish" : st.trend[closed.length - 1] === "down" ? "bearish" : "neutral";
-    const plan = sdPlan(closed, sp, dir, st, levels);
+    const why: Record<string, number> = {};
+    const plan = dir === "neutral" ? null : sdPlan(closed, sp, dir, st, levels, why);
     if (plan) out.levels = planLevels(plan.side, plan.entry, plan.stop, plan.be, plan.target, plan.rr, plan.targetLabel, end.time, "plan · limit order", sp.beAtR, true);
+    else {
+      // always show the card: say why there is no trade
+      const side = dir === "bullish" ? "demand" : "supply";
+      const rows: { k: string; v: string }[] = [];
+      if (dir === "neutral") {
+        const arrows = (bm?.now.parts ?? []).map((x) => `${x.tf === "1M" ? "M" : x.tf === "1w" ? "W" : x.tf === "1d" ? "D" : "4H"}${x.trend === "up" ? "▲" : x.trend === "down" ? "▼" : "–"}`).join(" ");
+        rows.push({ k: "Bias", v: arrows ? `mixed ${arrows}` : "no clear trend" }, { k: "Plan", v: "wait for the timeframes to agree" });
+      } else {
+        rows.push({ k: "Bias", v: dir === "bullish" ? "bullish, buys only" : "bearish, sells only" });
+        if (why.rr) rows.push({ k: "Zone", v: `${side} zone, but RR < 1:${sp.minRR}` }, { k: "Plan", v: "next level too close, wait" });
+        else if (why.discount) rows.push({ k: "Zone", v: `${side} not in ${dir === "bullish" ? "discount" : "premium"}` }, { k: "Plan", v: "wait for a deeper pullback zone" });
+        else if (why.inside) rows.push({ k: "Zone", v: "price is inside the zone" }, { k: "Plan", v: "wait for a rejection candle" });
+        else rows.push({ k: "Zone", v: `no fresh ${side} zone` }, { k: "Plan", v: "wait for a new break of structure" });
+      }
+      const price = end.close;
+      out.levels = {
+        time: end.time,
+        side: dir === "bearish" ? "short" : "long",
+        entry: price,
+        stop: price,
+        tp1: price,
+        tp2: price,
+        label: "",
+        panelOnly: true,
+        panel: { title: "NO TRADE · waiting", color: "#a1a1aa", rows },
+      };
+    }
   }
   return out;
 }

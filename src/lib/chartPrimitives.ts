@@ -214,6 +214,8 @@ export type SignalLevels = {
   entryName?: string;
   /** a planned order not filled yet: lighter, dashed */
   pending?: boolean;
+  /** only the plan card, no lines (nothing to trade right now) */
+  panelOnly?: boolean;
   /** trading plan card in the top-right corner: title, then label / value / note rows */
   panel?: { title: string; color: string; rows: { k: string; v: string; note?: string; color?: string }[] };
 };
@@ -246,7 +248,7 @@ export class SignalMarkers extends Base {
         const x0 = ts.timeToCoordinate(L.time as UTCTimestamp);
         const y = (p: number) => series.priceToCoordinate(p);
         const ye = y(L.entry), ys = y(L.stop), y1 = y(L.tp1), y2 = y(L.tp2);
-        if (x0 !== null && ye !== null && ys !== null && y1 !== null && y2 !== null) {
+        if (!L.panelOnly && x0 !== null && ye !== null && ys !== null && y1 !== null && y2 !== null) {
           const right = mediaSize.width - 4;
           // at least 140 px wide so the levels stay readable when the setup is on the last bars
           const left = Math.max(0, Math.min(x0, right - 140));
@@ -278,7 +280,8 @@ export class SignalMarkers extends Base {
           // trading plan card, top-right of the price pane
           const P = L.panel;
           const rowH = 15;
-          const w = 210;
+          ctx.font = "bold 11px ui-monospace, monospace";
+          const w = Math.max(210, ...P.rows.map((r) => 62 + ctx.measureText(r.v).width + (r.note ? 70 : 0) + 12));
           const h = 22 + P.rows.length * rowH + 4;
           const px = mediaSize.width - w - 8;
           const py = 8;
