@@ -94,14 +94,22 @@ export function parseKline(d: Record<string, unknown>): Candle {
   };
 }
 
+/** Decimals that keep about 4 significant digits: 2 above 1000, 4 above 1, more for tiny coins (0.002845, 0.00001234). */
+export function priceDigits(n: number): number {
+  const a = Math.abs(n);
+  if (!isFinite(a) || a === 0) return 2;
+  if (a >= 1000) return 2;
+  if (a >= 1) return 4;
+  return Math.min(10, Math.max(6, Math.ceil(-Math.log10(a)) + 3));
+}
+
 export function formatPrice(n: number): string {
   if (!isFinite(n)) return "-";
-  const digits = n >= 1000 ? 2 : n >= 1 ? 4 : 6;
+  const digits = priceDigits(n);
   return n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 /** Round a price to the precision shown in the UI (2 decimals above 1000, 4 above 1, else 6). */
 export function roundPrice(n: number): number {
-  const digits = Math.abs(n) >= 1000 ? 2 : Math.abs(n) >= 1 ? 4 : 6;
-  return Number(n.toFixed(digits));
+  return Number(n.toFixed(priceDigits(n)));
 }

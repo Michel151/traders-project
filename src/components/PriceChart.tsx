@@ -20,7 +20,7 @@ import {
   type SeriesType,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { INTERVALS, fetchCandles, formatPrice, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
+import { INTERVALS, fetchCandles, formatPrice, priceDigits, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { candleStep, defOf, instanceTitle, paramsOf, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
 import { CloudFill, SdLayer, SignalMarkers, VolumeProfile, type SignalLevels, type SignalMark } from "@/lib/chartPrimitives";
 import { biasOutputs, loadBiasCandles, sdOverlay, sdParamsFrom } from "@/lib/sdChart";
@@ -325,6 +325,14 @@ export default function PriceChart({
   const paintMain = useCallback(() => {
     const d = data.current;
     const type = chartTypeRef.current;
+    // enough decimals for tiny prices (0.002845), otherwise the scale shows 0.00
+    const last = d.at(-1)?.close;
+    if (last !== undefined) {
+      const precision = priceDigits(last);
+      const priceFormat = { type: "price" as const, precision, minMove: 10 ** -precision };
+      candleSeries.current?.applyOptions({ priceFormat });
+      altSeries.current?.applyOptions({ priceFormat });
+    }
     candleSeries.current?.setData((type === "heikin" ? heikinAshi(d) : d).map(toBar));
     volSeries.current?.setData(d.map(toVol));
     const alt = altSeries.current;
