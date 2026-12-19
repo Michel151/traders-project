@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AlertDialog, { type AlertDraft } from "@/components/AlertDialog";
 import AlertsPanel from "@/components/AlertsPanel";
 import PriceChart from "@/components/PriceChart";
+import ScreenerPanel from "@/components/ScreenerPanel";
 import SymbolDetails from "@/components/SymbolDetails";
 import Watchlist from "@/components/Watchlist";
 import { BellIcon, XIcon } from "@/components/icons";
@@ -111,7 +112,7 @@ export default function MarketsPage() {
   const [lists, setLists] = useState<WL[]>(DEFAULT_WATCHLISTS);
   const [alertDraft, setAlertDraft] = useState<AlertDraft | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [tab, setTab] = useState<"watchlist" | "alerts">("watchlist");
+  const [tab, setTab] = useState<"watchlist" | "screener" | "alerts">("watchlist");
   const [ready, setReady] = useState(false);
   const [cross, setCross] = useState<{ from: number; time: number | null }>({ from: -1, time: null });
 
@@ -258,7 +259,7 @@ export default function MarketsPage() {
       {/* same height as the chart: the pair list scrolls inside it, not the page */}
       <aside className="flex h-[82vh] min-h-[560px] flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
         <div className="flex border-b border-zinc-800 text-sm">
-          {(["watchlist", "alerts"] as const).map((t) => (
+          {(["watchlist", "screener", "alerts"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -272,9 +273,17 @@ export default function MarketsPage() {
             </button>
           ))}
         </div>
-        <div className={`min-h-0 flex-1 overscroll-contain ${tab === "watchlist" ? "flex flex-col" : "overflow-y-auto"}`}>
+        <div className={`min-h-0 flex-1 overscroll-contain ${tab === "alerts" ? "overflow-y-auto" : "flex flex-col"}`}>
           {tab === "watchlist" ? (
             <Watchlist selected={activeInstrument} onSelect={selectSymbol} lists={lists} onListsChange={setLists} />
+          ) : tab === "screener" ? (
+            <ScreenerPanel
+              selected={activeInstrument.id}
+              onSelect={(id) => {
+                const inst = resolveInstrument(id);
+                if (inst) selectSymbol(inst);
+              }}
+            />
           ) : (
             <AlertsPanel
               alerts={alerts}
