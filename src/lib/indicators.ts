@@ -734,6 +734,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
       toggle("fib", "Fibonacci of the current leg"),
       toggle("keys", "Previous month / week / day high, low, close"),
       toggle("trendline", "Auto trendline (detailed view)"),
+      toggle("plan", "Trading plan (entry, SL, TP, BE) with prices"),
       toggle("signals", "Entry arrows"),
       toggle("results", "Result of each past entry"),
     ],

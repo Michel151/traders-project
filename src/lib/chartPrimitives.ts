@@ -210,6 +210,12 @@ export type SignalLevels = {
   label: string;
   /** line captions (default Stop / TP1 / TP2) */
   names?: { stop: string; tp1: string; tp2: string };
+  /** entry line caption (default "<label> entry") */
+  entryName?: string;
+  /** a planned order not filled yet: lighter, dashed */
+  pending?: boolean;
+  /** trading plan card in the top-right corner: title, then label / value / note rows */
+  panel?: { title: string; color: string; rows: { k: string; v: string; note?: string; color?: string }[] };
 };
 
 /** Arrows under / over the signal bars, their results, and a position box for the latest running setup. */
@@ -244,9 +250,10 @@ export class SignalMarkers extends Base {
           const right = mediaSize.width - 4;
           // at least 140 px wide so the levels stay readable when the setup is on the last bars
           const left = Math.max(0, Math.min(x0, right - 140));
-          ctx.fillStyle = "rgba(239,68,68,0.12)";
+          const alpha = L.pending ? 0.06 : 0.12;
+          ctx.fillStyle = `rgba(239,68,68,${alpha})`;
           ctx.fillRect(left, Math.min(ye, ys), right - left, Math.abs(ys - ye));
-          ctx.fillStyle = "rgba(16,185,129,0.12)";
+          ctx.fillStyle = `rgba(16,185,129,${alpha})`;
           ctx.fillRect(left, Math.min(ye, y2), right - left, Math.abs(y2 - ye));
           const line = (yy: number, color: string, dash: number[], text: string) => {
             ctx.strokeStyle = color;
@@ -262,10 +269,46 @@ export class SignalMarkers extends Base {
             ctx.textAlign = "right";
             ctx.fillText(text, right - 2, yy - 3);
           };
-          line(ye, "#a1a1aa", [], `${L.label} entry`);
+          line(ye, "#e4e4e7", L.pending ? [6, 3] : [], L.entryName ?? `${L.label} entry`);
           line(ys, "#ef4444", [4, 3], L.names?.stop ?? "Stop");
           line(y1, L.names ? "#a1a1aa" : "#10b981", [4, 3], L.names?.tp1 ?? "TP1");
-          line(y2, "#10b981", [], L.names?.tp2 ?? "TP2");
+          line(y2, "#10b981", L.pending ? [6, 3] : [], L.names?.tp2 ?? "TP2");
+        }
+        if (L.panel) {
+          // trading plan card, top-right of the price pane
+          const P = L.panel;
+          const rowH = 15;
+          const w = 210;
+          const h = 22 + P.rows.length * rowH + 4;
+          const px = mediaSize.width - w - 8;
+          const py = 8;
+          ctx.fillStyle = "rgba(9,9,11,0.88)";
+          ctx.strokeStyle = "rgba(63,63,70,0.9)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(px + 0.5, py + 0.5, w, h, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = "left";
+          ctx.font = "bold 11px sans-serif";
+          ctx.fillStyle = P.color;
+          ctx.fillText(P.title, px + 10, py + 16);
+          P.rows.forEach((r, k) => {
+            const yy = py + 22 + (k + 1) * rowH - 3;
+            ctx.textAlign = "left";
+            ctx.font = "10px sans-serif";
+            ctx.fillStyle = "#a1a1aa";
+            ctx.fillText(r.k, px + 10, yy);
+            ctx.font = "bold 11px ui-monospace, monospace";
+            ctx.fillStyle = r.color ?? "#e4e4e7";
+            ctx.fillText(r.v, px + 62, yy);
+            if (r.note) {
+              ctx.textAlign = "right";
+              ctx.font = "10px sans-serif";
+              ctx.fillStyle = "#71717a";
+              ctx.fillText(r.note, px + w - 8, yy);
+            }
+          });
         }
       }
       ctx.textAlign = "center";

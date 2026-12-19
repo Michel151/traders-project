@@ -663,3 +663,60 @@ export function followSd(s: Pick<SdSetup, "side" | "entry" | "stop" | "target" |
   }
   return { status: armed ? "be-armed" : "open", r: 0 };
 }
+
+// ---------- trading plan ----------
+
+export type SdPlan = {
+  side: "long" | "short";
+  entry: number;
+  stop: number;
+  target: number;
+  be: number;
+  rr: number;
+  targetLabel: string;
+  zone: Zone;
+};
+
+/**
+ * The next trade by the rules when none is running: a limit order at the edge of the nearest fresh zone in the
+ * bias direction (in discount / premium), stop behind the zone, target the next opposite level, RR at least minRR.
+ */
+export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "neutral" | "any", st: Structure, levels: KeyLevel[] = []): SdPlan | null {
+  const i = c.length - 1;
+  if (i < 30) return null;
+  const a = st.atr[i];
+  if (!fin(a) || a <= 0) return null;
+  const price = c[i].close;
+  const leg = st.leg[i];
+  const plans: SdPlan[] = [];
+  for (const z of st.zones) {
+    if (z.brokenIndex !== undefined || (p.freshOnly && z.firstTouchIndex !== undefined)) continue;
+    const long = z.kind === "demand";
+    if (dir !== "any" && dir !== (long ? "bullish" : "bearish")) continue;
+    // price must still be on the right side of the zone (waiting for the pullback)
+    if (long ? price <= z.top : price >= z.bottom) continue;
+    if (p.needDiscount) {
+      if (!leg || leg.dir !== (long ? "up" : "down") || retracement(leg, (z.top + z.bottom) / 2) < 0.5) continue;
+    }
+    let stopBase = long ? z.bottom : z.top;
+    for (const s of st.swings)
+      if (s.index + p.swingLen <= i && s.kind === (long ? "low" : "high") && (long ? s.price <= z.bottom && s.price >= z.bottom - a : s.price >= z.top && s.price <= z.top + a))
+        stopBase = long ? Math.min(stopBase, s.price) : Math.max(stopBase, s.price);
+    const stop = long ? stopBase - 0.1 * a : stopBase + 0.1 * a;
+    const entry = long ? z.top : z.bottom;
+    const risk = Math.abs(entry - stop);
+    if (!(risk > 0)) continue;
+    const opp: { price: number; label: string }[] = [];
+    for (const o of st.zones) if (o.kind !== z.kind && o.brokenIndex === undefined) opp.push({ price: long ? o.bottom : o.top, label: long ? "supply zone" : "demand zone" });
+    for (const s of st.swings) if (s.index + p.swingLen <= i && s.index > i - 150 && s.kind === (long ? "high" : "low")) opp.push({ price: s.price, label: long ? "previous high" : "previous low" });
+    for (const l of levels) opp.push({ price: l.price, label: l.label });
+    const first = opp.filter((o) => (long ? o.price > entry + 0.2 * a : o.price < entry - 0.2 * a)).sort((x, y) => (long ? x.price - y.price : y.price - x.price))[0];
+    const target = first ? first.price : long ? entry + 3 * risk : entry - 3 * risk;
+    const rr = Math.abs(target - entry) / risk;
+    if (rr < p.minRR) continue;
+    plans.push({ side: long ? "long" : "short", entry, stop, target, be: long ? entry + p.beAtR * risk : entry - p.beAtR * risk, rr, targetLabel: first ? first.label : "3R (no level ahead)", zone: z });
+  }
+  // the zone closest to price comes first
+  plans.sort((x, y) => Math.abs(price - x.entry) - Math.abs(price - y.entry));
+  return plans[0] ?? null;
+}

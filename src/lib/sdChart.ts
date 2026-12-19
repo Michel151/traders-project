@@ -2,7 +2,8 @@
 // trendline, entries) and loads the higher-timeframe candles it needs for the bias and key levels.
 import type { Candle, Interval } from "./binance";
 import type { SignalLevels, SignalMark, SdDrawing } from "./chartPrimitives";
-import { autoTrendline, biasModel, fibPrice, followSd, keyLevels, sdSetups, structure, type Bias, type BiasInput, type SdParams } from "./sd";
+import { formatPrice } from "./binance";
+import { autoTrendline, biasModel, fibPrice, followSd, keyLevels, sdPlan, sdSetups, structure, type Bias, type BiasInput, type SdParams } from "./sd";
 import { biasCandlesFor } from "./signals/scan";
 
 /** Monthly, weekly, daily and 4H candles (only those at or above the chart's timeframe). */
@@ -176,22 +177,49 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
         low: closed[s.index].low,
         r: done && (p.results ?? 1) ? o.r : undefined,
       });
-      if (!done)
-        out.levels = {
-          time: s.barTime,
-          side: s.side,
-          entry: s.entry,
-          stop: o.status === "be-armed" ? s.entry : s.stop,
-          tp1: s.be,
-          tp2: s.target,
-          label: `${s.side === "long" ? "Buy" : "Sell"} S&D 1:${s.rr.toFixed(1)}`,
-          names: {
-            stop: o.status === "be-armed" ? "Stop at entry (BE)" : "Stop",
-            tp1: o.status === "be-armed" ? "BE reached" : "Move stop to BE",
-            tp2: `Target · ${s.targetLabel}`,
-          },
-        };
+      if (!done) {
+        const armed = o.status === "be-armed";
+        out.levels = planLevels(s.side, s.entry, armed ? s.entry : s.stop, s.be, s.target, s.rr, s.targetLabel, s.barTime, armed ? "running, stop at BE" : "running", sp.beAtR, false);
+      }
     }
   }
+  // no trade running: the plan for the next one (limit order at the nearest valid zone)
+  if (!out.levels && (p.plan ?? 1)) {
+    const dir = !sp.useBias ? "any" : bm && bm.now.parts.length ? bm.now.dir : st.trend[closed.length - 1] === "up" ? "bullish" : st.trend[closed.length - 1] === "down" ? "bearish" : "neutral";
+    const plan = sdPlan(closed, sp, dir, st, levels);
+    if (plan) out.levels = planLevels(plan.side, plan.entry, plan.stop, plan.be, plan.target, plan.rr, plan.targetLabel, end.time, "plan · limit order", sp.beAtR, true);
+  }
   return out;
+}
+
+const pct = (a: number, b: number) => `${b >= a ? "+" : ""}${(((b - a) / a) * 100).toFixed(2)}%`;
+
+/** Entry / SL / TP / BE lines with prices, and the trading plan card. */
+function planLevels(side: "long" | "short", entry: number, stop: number, be: number, target: number, rr: number, targetLabel: string, time: number, state: string, beR: number, pending: boolean): SignalLevels {
+  const buy = side === "long";
+  const f = formatPrice;
+  return {
+    time,
+    side,
+    entry,
+    stop,
+    tp1: be,
+    tp2: target,
+    label: buy ? "Buy" : "Sell",
+    pending,
+    // short captions on the lines; the prices are in the plan card
+    entryName: pending ? (buy ? "Buy limit" : "Sell limit") : "Entry",
+    names: { stop: "SL", tp1: "BE", tp2: `TP 1:${rr.toFixed(1)}` },
+    panel: {
+      title: `${buy ? "BUY" : "SELL"} · ${state}`,
+      color: buy ? "#34d399" : "#f87171",
+      rows: [
+        { k: pending ? (buy ? "Buy limit" : "Sell limit") : "Entry", v: f(entry) },
+        { k: "Stop loss", v: f(stop), note: stop === entry ? "moved to BE" : pct(entry, stop), color: "#f87171" },
+        { k: "Take profit", v: f(target), note: `${pct(entry, target)} · 1:${rr.toFixed(1)}`, color: "#34d399" },
+        { k: "Stop to BE", v: f(be), note: `at ${beR}R` },
+        { k: "Target", v: targetLabel },
+      ],
+    },
+  };
 }
