@@ -205,7 +205,8 @@ export default function MarketsPage() {
             })}
         </div>
       </section>
-      <aside className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+      {/* same height as the chart: the pair list scrolls inside it, not the page */}
+      <aside className="flex h-[82vh] min-h-[560px] flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
         <div className="flex border-b border-zinc-800 text-sm">
           {(["watchlist", "alerts"] as const).map((t) => (
             <button
@@ -221,7 +222,7 @@ export default function MarketsPage() {
             </button>
           ))}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={`min-h-0 flex-1 overscroll-contain ${tab === "watchlist" ? "flex flex-col" : "overflow-y-auto"}`}>
           {tab === "watchlist" ? (
             <Watchlist selected={activeInstrument} onSelect={selectSymbol} lists={lists} onListsChange={setLists} />
           ) : (
