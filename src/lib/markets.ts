@@ -83,3 +83,16 @@ export function loadWatchlists(): Watchlist[] {
 export function saveWatchlists(w: Watchlist[]) {
   localStorage.setItem(WL_KEY, JSON.stringify(w));
 }
+
+// ---- Opening a market from another page (Signals, Screener, News) ----
+// The Markets page may stay mounted in the background between pages, so writing its saved state directly gets
+// overwritten. Instead other pages leave a request that the Markets page applies when it is shown.
+export const OPEN_KEY = "tradedesk.markets.open";
+export type OpenRequest = { symbol: string; interval?: string; indicator?: "signals" | "sd"; drawing?: unknown };
+export function requestOpenChart(r: OpenRequest) {
+  try {
+    localStorage.setItem(OPEN_KEY, JSON.stringify({ ...r, at: Date.now() }));
+  } catch {
+    // storage full or blocked: the chart opens with its saved symbol
+  }
+}

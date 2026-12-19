@@ -7,10 +7,10 @@ import type { NewsItem } from "@/lib/news/tags";
 import { DEFAULT_AI, loadAi, saveAi, type AiSettings } from "@/lib/ai/client";
 import type { Briefing, EventPrediction, NewsAnalysis, WeekAhead } from "@/lib/ai/schemas";
 import { AiButton, AiError, AiSettingsDialog, BriefingCard, NewsAnalysisCard, PredictionCard, WeekCard, useAi } from "@/components/news/AiPanels";
+import { requestOpenChart } from "@/lib/markets";
 
 type Tab = "news" | "calendar";
 type Kind = "all" | "crypto" | "forex";
-const MARKETS_KEY = "tradedesk.markets.v3";
 const PREFS_KEY = "tradedesk.news.v1";
 const IMPACTS: Impact[] = ["High", "Medium", "Low", "Holiday"];
 const CCYS = ["USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "CNY"];
@@ -101,16 +101,7 @@ export default function NewsView() {
     });
 
   const openChart = (pair: string) => {
-    try {
-      const s = JSON.parse(localStorage.getItem(MARKETS_KEY) ?? "null");
-      if (s?.charts?.length) {
-        const i = Math.min(s.active ?? 0, s.charts.length - 1);
-        s.charts[i] = { ...s.charts[i], symbol: chartId(pair) };
-        localStorage.setItem(MARKETS_KEY, JSON.stringify(s));
-      } else localStorage.setItem(MARKETS_KEY, JSON.stringify({ layout: "1", active: 0, charts: [{ symbol: chartId(pair), interval: "1h" }] }));
-    } catch {
-      // the chart opens with its saved symbol
-    }
+    requestOpenChart({ symbol: chartId(pair), interval: "1h" });
     router.push("/");
   };
 

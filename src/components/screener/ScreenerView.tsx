@@ -18,12 +18,12 @@ import {
   type ScanTf,
   type SortKey,
 } from "@/lib/screener";
+import { requestOpenChart } from "@/lib/markets";
 
 type MarketSel = "crypto" | "forex" | "both";
 type Prefs = { market: MarketSel; tf: ScanTf; top: number; minVol: number; preset: string };
 const PREFS_KEY = "tradedesk.screener.v1";
 const DEFAULT_PREFS: Prefs = { market: "both", tf: "4h", top: 100, minVol: 0, preset: "all" };
-const MARKETS_KEY = "tradedesk.markets.v3";
 
 const pct = (n: number | undefined, d = 2) => (n === undefined || !Number.isFinite(n) ? "-" : `${n >= 0 ? "+" : ""}${n.toFixed(d)}%`);
 const tone = (n: number | undefined) => (n === undefined ? "text-zinc-500" : n >= 0 ? "text-emerald-400" : "text-red-400");
@@ -186,18 +186,7 @@ export default function ScreenerView() {
   };
   const openChart = useCallback(
     (id: string) => {
-      try {
-        const s = JSON.parse(localStorage.getItem(MARKETS_KEY) ?? "null");
-        if (s?.charts?.length) {
-          const i = Math.min(s.active ?? 0, s.charts.length - 1);
-          s.charts[i] = { ...s.charts[i], symbol: id, interval: prefs.tf };
-          localStorage.setItem(MARKETS_KEY, JSON.stringify(s));
-        } else {
-          localStorage.setItem(MARKETS_KEY, JSON.stringify({ layout: "1", active: 0, charts: [{ symbol: id, interval: prefs.tf }] }));
-        }
-      } catch {
-        // ignore: the chart opens with its saved symbol
-      }
+      requestOpenChart({ symbol: id, interval: prefs.tf });
       router.push("/");
     },
     [prefs.tf, router],

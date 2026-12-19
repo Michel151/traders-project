@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AlertDialog, { type AlertDraft } from "@/components/AlertDialog";
 import AlertsPanel from "@/components/AlertsPanel";
 import PriceChart from "@/components/PriceChart";
@@ -10,8 +10,8 @@ import { BellIcon, XIcon } from "@/components/icons";
 import { INTERVALS, formatPrice, type Interval } from "@/lib/binance";
 import { conditionText, loadAlerts, saveAlerts, type PriceAlert } from "@/lib/alerts";
 import { loadDrawings, saveDrawings, type Drawing } from "@/lib/drawings";
-import { DEFAULT_INDICATORS, INDICATOR_DEFS, type IndicatorInstance } from "@/lib/indicators";
-import { DEFAULT_WATCHLISTS, INSTRUMENTS, loadWatchlists, resolveInstrument, saveWatchlists, type Instrument, type Watchlist as WL } from "@/lib/markets";
+import { DEFAULT_INDICATORS, INDICATOR_DEFS, newInstance, type IndicatorInstance } from "@/lib/indicators";
+import { DEFAULT_WATCHLISTS, INSTRUMENTS, OPEN_KEY, loadWatchlists, resolveInstrument, saveWatchlists, type Instrument, type Watchlist as WL } from "@/lib/markets";
 import { playAlertSound, useAlertEngine } from "@/lib/useAlertEngine";
 
 const KEY = "tradedesk.markets.v3";
@@ -72,6 +72,29 @@ function loadSaved(): Saved {
   return base;
 }
 
+// A pair opened from Signals, Screener or News: put it on the active chart (with its indicator and trade drawing).
+function takeOpenRequest(st: Saved, dr: Record<string, Drawing[]>): { state: Saved; drawings: Record<string, Drawing[]> } | null {
+  let r: { symbol?: string; interval?: string; indicator?: "signals" | "sd"; drawing?: Drawing; at?: number } | null = null;
+  try {
+    r = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "null");
+    localStorage.removeItem(OPEN_KEY);
+  } catch {
+    return null;
+  }
+  const symbol = r?.symbol ? resolveInstrument(r.symbol)?.id : undefined;
+  if (!r || !symbol) return null;
+  const charts = st.charts.map((c, i) => {
+    if (i !== st.active) return c;
+    const interval = r.interval && INTERVALS.includes(r.interval as Interval) ? (r.interval as Interval) : c.interval;
+    const indicators = r.indicator && !c.indicators.some((x) => x.type === r.indicator) ? [...c.indicators, newInstance(r.indicator)] : c.indicators;
+    return { ...c, symbol, interval, indicators };
+  });
+  let drawings = dr;
+  const d = r.drawing;
+  if (d?.id) drawings = { ...dr, [symbol]: [...(dr[symbol] ?? []).filter((x) => x.id !== d.id), d] };
+  return { state: { ...st, charts }, drawings };
+}
+
 const LayoutIcon = ({ l }: { l: Layout }) => (
   <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" strokeWidth="1.3">
     <rect x="0.5" y="0.5" width="15" height="11" rx="1" />
@@ -92,16 +115,43 @@ export default function MarketsPage() {
   const [ready, setReady] = useState(false);
   const [cross, setCross] = useState<{ from: number; time: number | null }>({ from: -1, time: null });
 
+  const restored = useRef(false);
   // Restore after mount (localStorage is browser-only).
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from localStorage */
+    // Only once: when the page is hidden and shown again its state is kept, and re-reading storage here would undo changes.
+    if (restored.current) return;
+    restored.current = true;
     setState(loadSaved());
     setDrawings(loadDrawings());
     setAlerts(loadAlerts());
     setLists(loadWatchlists());
     setReady(true);
-    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
+
+  const latest = useRef({ state, drawings });
+  useEffect(() => {
+    latest.current = { state, drawings };
+  }, [state, drawings]);
+  // The page can stay mounted while hidden, so also pick up requests when it is shown again.
+  useEffect(() => {
+    if (!ready) return;
+    const check = () => {
+      if (!localStorage.getItem(OPEN_KEY)) return;
+      const next = takeOpenRequest(latest.current.state, latest.current.drawings);
+      if (!next) return;
+      setState(next.state);
+      setDrawings(next.drawings);
+    };
+    check();
+    const iv = setInterval(check, 500);
+    window.addEventListener("focus", check);
+    window.addEventListener("storage", check);
+    return () => {
+      clearInterval(iv);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("storage", check);
+    };
+  }, [ready]);
 
   useEffect(() => {
     if (ready) localStorage.setItem(KEY, JSON.stringify(state));
