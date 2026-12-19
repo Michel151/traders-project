@@ -227,6 +227,11 @@ function orderBlock(c: Candle[], a: number[], fromIdx: number, breakIdx: number,
   // the extreme wick belongs to the zone too
   if (kind === "demand") bottom = Math.min(bottom, c[m].low);
   else top = Math.max(top, c[m].high);
+  // keep the zone tradeable: at most 1 ATR tall, measured from the extreme (the distal line), so the stop stays tight
+  if (fin(w) && top - bottom > w) {
+    if (kind === "demand") top = bottom + w;
+    else bottom = top - w;
+  }
   return [
     {
       kind,
@@ -499,6 +504,7 @@ const zoneName = (z: Zone) => `${z.tf ? `${z.tf} ` : ""}${z.kind}`;
  * Stop and target for an entry at zone z on bar i. Blocked when a fresh opposite zone sits right above the entry
  * (buying into resistance / selling into support). Target = the first opposite level at least minRR away.
  */
+const MAX_RISK_ATR = 6;
 function tradeLevels(
   long: boolean,
   entry: number,
@@ -520,6 +526,8 @@ function tradeLevels(
   const stop = long ? stopBase - 0.1 * a : stopBase + 0.1 * a;
   const risk = long ? entry - stop : stop - entry;
   if (!(risk > 0)) return { blocked: "no risk" };
+  // a stop more than 6 ATR of this chart away is too wide to trade from here (a higher timeframe fits it better)
+  if (risk > MAX_RISK_ATR * a) return { blocked: "stop too wide" };
   const ahead = (x: number) => (long ? x - entry : entry - x);
   const live = (o: Zone) => o.kind !== z.kind && o.createdIndex < i && (o.brokenIndex === undefined || o.brokenIndex > i);
   // a fresh opposite zone less than half the risk away: that is buying into resistance
@@ -815,7 +823,7 @@ export function sdPlan(
     const entry = long ? z.top : z.bottom;
     const tl = tradeLevels(long, entry, z, i, a, st, zones, levels, p);
     if ("blocked" in tl) {
-      no("rr");
+      no(tl.blocked === "stop too wide" ? "wide" : "rr");
       continue;
     }
     const risk = Math.abs(entry - tl.stop);
@@ -842,6 +850,8 @@ export function sdPlan(
     }
     score += Math.min(10, Math.round((tl.rr - p.minRR) * 3));
     score -= Math.min(20, Math.round((Math.abs(price - entry) / a) * 2));
+    // a tighter stop is clearer: lose points past 2 ATR of risk
+    score -= Math.round(Math.max(0, risk / a - 2) * 4);
     plans.push({ side: long ? "long" : "short", entry, stop: tl.stop, target: tl.target, be: long ? entry + p.beAtR * risk : entry - p.beAtR * risk, rr: tl.rr, targetLabel: tl.targetLabel, zone: z, score, withBias, notes });
   }
   // the clearest plan first

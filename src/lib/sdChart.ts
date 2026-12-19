@@ -215,6 +215,7 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
         if (why.rr) rows.push({ k: "Zone", v: `fresh ${side === "demand" ? "supply" : "demand"} zone right ahead` }, { k: "Plan", v: "no room to the target, wait" });
         else if (why.discount) rows.push({ k: "Zone", v: `${side} not in ${dir === "bullish" ? "discount" : "premium"}` }, { k: "Plan", v: "wait for a deeper pullback zone" });
         else if (why.far && !why.discount) rows.push({ k: "Zone", v: `nearest ${side} zone is far from price` }, { k: "Plan", v: "wait for price to come closer" });
+        else if (why.wide) rows.push({ k: "Zone", v: `${side} zone too tall for a tight stop` }, { k: "Plan", v: "wait, or check a higher timeframe" });
         else if (why.inside) rows.push({ k: "Zone", v: "price is inside the zone" }, { k: "Plan", v: "wait for a rejection candle" });
         else rows.push({ k: "Zone", v: `no fresh ${side} zone` }, { k: "Plan", v: "wait for a new break of structure" });
       }

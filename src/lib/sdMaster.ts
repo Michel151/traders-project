@@ -119,7 +119,9 @@ async function computeMaster(market: SigMarket, symbol: string, p: SdParams): Pr
           ? `${dirText}: no zone in the ${bias?.dir === "bearish" ? "premium" : "discount"} half, wait`
           : reasons.rr
             ? `${dirText}: an opposite zone is right ahead, no room to the target`
-            : `${dirText}: no fresh zone on 4H, 1H, 30M or 15M`;
+            : reasons.wide
+              ? `${dirText}: the zones are too tall, the stop would be too wide`
+              : `${dirText}: no fresh zone on 4H, 1H, 30M or 15M`;
   return { at: Date.now(), kind: "none", notes: [], bias, why };
 }
 
