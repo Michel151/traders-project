@@ -8,6 +8,7 @@ import { openSignalOnChart } from "@/lib/signals/chart";
 import { STRATEGIES, STRATEGY_LABEL, TF_SECONDS, grade, type BtStat, type SigTf, type Strategy } from "@/lib/signals/engine";
 import { loadLastRuns, runSignals, type LastRuns } from "@/lib/signals/runner";
 import type { SigMarket, TradeSignal } from "@/lib/signals/scan";
+import SdBacktestPanel from "@/components/signals/SdBacktestPanel";
 import SignalHistory from "@/components/signals/SignalHistory";
 import SmartAlertsPanel from "@/components/signals/SmartAlertsPanel";
 import StatsTable from "@/components/signals/StatsTable";
@@ -16,7 +17,7 @@ type Prefs = { tf: SigTf; markets: SigMarket[]; cryptoTop: number; minGrade: "C"
 const PREFS_KEY = "tradedesk.signals.prefs.v1";
 const DEFAULT_PREFS: Prefs = { tf: "4h", markets: ["crypto", "forex"], cryptoTop: 30, minGrade: "C", side: "all", strategy: "sd", market: "all", sdDefault: true };
 const TFS: SigTf[] = ["15m", "30m", "1h", "4h", "1d"];
-type Tab = "active" | "history" | "alerts";
+type Tab = "active" | "history" | "backtest" | "alerts";
 
 const GRADE_STYLE: Record<string, string> = { A: "bg-emerald-500 text-zinc-950", B: "bg-sky-500 text-zinc-950", C: "bg-zinc-700 text-zinc-100" };
 
@@ -217,6 +218,7 @@ export default function SignalsView() {
           [
             ["active", "Active setups"],
             ["history", "History & results"],
+            ["backtest", "S&D backtest"],
             ["alerts", "Smart alerts"],
           ] as const
         ).map(([id, label]) => (
@@ -356,6 +358,7 @@ export default function SignalsView() {
       )}
 
       {tab === "history" && <SignalHistory onChart={onChart} />}
+      {tab === "backtest" && <SdBacktestPanel />}
       {tab === "alerts" && <SmartAlertsPanel />}
     </main>
   );

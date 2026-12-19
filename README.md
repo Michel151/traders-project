@@ -119,8 +119,8 @@ Requires Node.js 20 or newer.
   each finished setup's result in R, the stop/TP1/TP2 box of the running setup, and win rate in the legend.
 - **Supply & Demand (your strategy)**: chart indicator (Indicators > Supply & Demand) and a fifth Signals
   strategy, also on 15m and 30m. Bias from market structure on Monthly, Weekly, Daily and 4H (HH/HL vs LH/LL,
-  BOS and CHoCH, with how the last candle of each closed). Draws supply and demand zones (order blocks behind
-  each break of structure, fresh or tested), the Fibonacci of the current leg (50% equilibrium, 61.8-78.6%
+  BOS and CHoCH, with how the last candle of each closed). Draws supply and demand zones (the base behind
+  each break of structure: the quiet candles before the strong move, body to wick, at most 2 ATR tall; fresh or tested), the Fibonacci of the current leg (50% equilibrium, 61.8-78.6%
   OTE, discount and premium), previous month/week/day high, low and close, and an auto trendline. Entries:
   price returns to a fresh zone in the discount half (premium for shorts) in the bias direction and rejects it
   (or a limit order at the zone edge), stop under the zone or the previous support/resistance, target the
@@ -129,6 +129,8 @@ Requires Node.js 20 or newer.
   4H and Daily zones are projected onto lower charts and may be traded against the M/W/D bias once the chart's
   own structure has turned (e.g. a Daily demand holding plus a 1H CHoCH up). The chart shows a trading plan card
   (entry, SL, TP, BE), and Signals lists the plan as a pending limit order until price fills it or misses it.
+  Signals > S&D backtest runs the rules over the top 10/20/30 Binance pairs for 30/90/180 days on 15m-4H and
+  reports win rate, R, profit factor and drawdown by timeframe, zone, bias, side and pair (`src/lib/sdBacktest.ts`).
 - **Smart alerts** (Signals > Smart alerts): automatic scans after each candle close, alerts for new
   signals above a score (optionally watchlist only), reminders before high-impact news, delivered as desktop
   notifications, sound and Telegram (your own bot token, kept in the browser). Runs while TradeDesk is open

@@ -202,47 +202,86 @@ export function structure(c: Candle[], len = 5): Structure {
 }
 
 /** The last opposite candle before the move that broke structure (classic order block). */
+/**
+ * The zone at the origin of the move that broke structure: the base.
+ * Demand (drop-base-rally): the small candles where price paused at the low, including the last sell candle,
+ * right before the first strong rally candle. Supply is the mirror. Zone = body to wick of the base:
+ * demand from the lowest wick up to the highest body, supply from the highest wick down to the lowest body.
+ * Without a clear base it falls back to the last opposite candle (order block).
+ */
 function orderBlock(c: Candle[], a: number[], fromIdx: number, breakIdx: number, kind: "demand" | "supply", origin: Zone["origin"]): Zone[] {
+  const up = kind === "demand";
   // extreme of the move: lowest low (demand) / highest high (supply) between the broken swing and the break
   let m = fromIdx;
-  for (let k = fromIdx; k <= breakIdx; k++) if (kind === "demand" ? c[k].low < c[m].low : c[k].high > c[m].high) m = k;
-  // walk back from the extreme to the last down candle (demand) / up candle (supply)
-  let ob = m;
-  for (let k = m; k >= Math.max(0, m - 6); k--) {
-    const down = c[k].close < c[k].open;
-    if (kind === "demand" ? down : !down) {
-      ob = k;
+  for (let k = fromIdx; k <= breakIdx; k++) if (up ? c[k].low < c[m].low : c[k].high > c[m].high) m = k;
+  const w = a[m];
+  const body = (k: number) => Math.abs(c[k].close - c[k].open);
+  const strong = (k: number) => {
+    const x = c[k];
+    const range = x.high - x.low;
+    const dirOk = up ? x.close > x.open : x.close < x.open;
+    return dirOk && fin(a[k]) && body(k) >= 0.9 * a[k] && range > 0 && body(k) / range >= 0.5;
+  };
+  // first strong candle leaving the zone (within 8 bars of the extreme)
+  let e = -1;
+  for (let k = m + 1; k <= Math.min(breakIdx, m + 8); k++)
+    if (strong(k)) {
+      e = k;
       break;
     }
+  let first = -1, last = -1;
+  if (e > 0) {
+    // every candle between the extreme and e is quiet (e is the first strong one): up to 6 of them
+    last = e - 1;
+    first = Math.max(m, e - 6);
+    // the last sell candle before the rally (buy before the drop) belongs to the base too
+    const opp = (k: number) => k >= 0 && (up ? c[k].close < c[k].open : c[k].close > c[k].open);
+    if (first === m && !opp(m) && opp(m - 1) && last - (m - 1) < 6) first = m - 1;
   }
-  const x = c[ob];
-  const w = a[ob];
-  let top = x.high,
+  let top: number, bottom: number, idx: number;
+  if (first >= 0) {
+    idx = first;
+    top = -Infinity;
+    bottom = Infinity;
+    for (let k = first; k <= last; k++) {
+      const x = c[k];
+      if (up) {
+        bottom = Math.min(bottom, x.low);
+        top = Math.max(top, Math.max(x.open, x.close));
+      } else {
+        top = Math.max(top, x.high);
+        bottom = Math.min(bottom, Math.min(x.open, x.close));
+      }
+    }
+    if (up) bottom = Math.min(bottom, c[m].low);
+    else top = Math.max(top, c[m].high);
+  } else {
+    // no clear base: the last down candle (demand) / up candle (supply) at the extreme
+    idx = m;
+    for (let k = m; k >= Math.max(0, m - 6); k--) {
+      const down = c[k].close < c[k].open;
+      if (up ? down : !down) {
+        idx = k;
+        break;
+      }
+    }
+    const x = c[idx];
+    top = x.high;
     bottom = x.low;
-  // a very tall candle makes a zone too wide to trade: use body to wick instead
-  if (fin(w) && top - bottom > 1.5 * w) {
-    if (kind === "demand") top = Math.max(x.open, x.close);
-    else bottom = Math.min(x.open, x.close);
+    if (fin(a[idx]) && top - bottom > 1.5 * a[idx]) {
+      if (up) top = Math.max(x.open, x.close);
+      else bottom = Math.min(x.open, x.close);
+    }
+    if (up) bottom = Math.min(bottom, c[m].low);
+    else top = Math.max(top, c[m].high);
   }
-  // the extreme wick belongs to the zone too
-  if (kind === "demand") bottom = Math.min(bottom, c[m].low);
-  else top = Math.max(top, c[m].high);
-  // keep the zone tradeable: at most 1 ATR tall, measured from the extreme (the distal line), so the stop stays tight
-  if (fin(w) && top - bottom > w) {
-    if (kind === "demand") top = bottom + w;
-    else bottom = top - w;
+  // keep it tradeable: at most 2 ATR tall, measured from the extreme (the distal line)
+  if (fin(w) && top - bottom > 2 * w) {
+    if (up) top = bottom + 2 * w;
+    else bottom = top - 2 * w;
   }
-  return [
-    {
-      kind,
-      top,
-      bottom,
-      time: x.time,
-      index: ob,
-      createdIndex: breakIdx,
-      origin,
-    },
-  ];
+  if (!(top > bottom)) return [];
+  return [{ kind, top, bottom, time: c[idx].time, index: idx, createdIndex: breakIdx, origin }];
 }
 
 // ---------- Fibonacci ----------
