@@ -15,7 +15,7 @@ import StatsTable from "@/components/signals/StatsTable";
 type Prefs = { tf: SigTf; markets: SigMarket[]; cryptoTop: number; minGrade: "C" | "B" | "A"; side: "all" | "long" | "short"; strategy: "all" | Strategy; market: "all" | SigMarket };
 const PREFS_KEY = "tradedesk.signals.prefs.v1";
 const DEFAULT_PREFS: Prefs = { tf: "4h", markets: ["crypto", "forex"], cryptoTop: 30, minGrade: "C", side: "all", strategy: "all", market: "all" };
-const TFS: SigTf[] = ["1h", "4h", "1d"];
+const TFS: SigTf[] = ["15m", "30m", "1h", "4h", "1d"];
 type Tab = "active" | "history" | "alerts";
 
 const GRADE_STYLE: Record<string, string> = { A: "bg-emerald-500 text-zinc-950", B: "bg-sky-500 text-zinc-950", C: "bg-zinc-700 text-zinc-100" };
@@ -55,6 +55,7 @@ function SignalCard({ s, now, onChart }: { s: TradeSignal; now: number; onChart:
   const riskPct = (Math.abs(s.entry - s.stop) / s.entry) * 100;
   const move = ((s.price ?? s.entry) / s.entry - 1) * 100 * (s.side === "long" ? 1 : -1);
   const barsAgo = Math.max(0, Math.round((now / 1000 - s.barTime) / TF_SECONDS[s.tf]) - 1);
+  const sd = s.strategy === "sd";
   return (
     <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3" data-testid="signal-card">
       <div className="flex flex-wrap items-center gap-2">
@@ -66,7 +67,7 @@ function SignalCard({ s, now, onChart }: { s: TradeSignal; now: number; onChart:
         <span className="text-xs text-zinc-500">
           {s.tf} · {STRATEGY_LABEL[s.strategy]} · {barsAgo === 0 ? "last closed bar" : `${barsAgo} bar${barsAgo > 1 ? "s" : ""} ago`} ({ago(s.barTime + TF_SECONDS[s.tf], now)})
         </span>
-        {s.outcome?.tp1Hit && <span className="rounded bg-emerald-900/60 px-1.5 py-0.5 text-[11px] text-emerald-300">TP1 hit, stop at entry</span>}
+        {s.outcome?.tp1Hit && <span className="rounded bg-emerald-900/60 px-1.5 py-0.5 text-[11px] text-emerald-300">{sd ? "BE level reached, stop at entry" : "TP1 hit, stop at entry"}</span>}
         <div className="ml-auto flex items-center gap-2">
           <span className="font-mono text-xs text-zinc-400">score {s.score}</span>
           <button onClick={() => onChart(s)} className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-900">
@@ -84,11 +85,11 @@ function SignalCard({ s, now, onChart }: { s: TradeSignal; now: number; onChart:
           <span className="text-red-400">{formatPrice(s.stop)}</span> <span className="text-zinc-600">({riskPct.toFixed(2)}%)</span>
         </div>
         <div>
-          <span className="text-zinc-500">TP1 </span>
+          <span className="text-zinc-500">{sd ? "Move stop to BE " : "TP1 "}</span>
           <span className="text-emerald-400">{formatPrice(s.tp1)}</span>
         </div>
         <div>
-          <span className="text-zinc-500">TP2 </span>
+          <span className="text-zinc-500">{sd ? `Target 1:${Math.abs((s.tp2 - s.entry) / (s.entry - s.stop)).toFixed(1)} ` : "TP2 "}</span>
           <span className="text-emerald-400">{formatPrice(s.tp2)}</span>
         </div>
         <div>

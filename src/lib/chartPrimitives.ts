@@ -200,7 +200,17 @@ export type SignalMark = {
   /** finished result in R (undefined while running) */
   r?: number;
 };
-export type SignalLevels = { time: number; side: "long" | "short"; entry: number; stop: number; tp1: number; tp2: number; label: string };
+export type SignalLevels = {
+  time: number;
+  side: "long" | "short";
+  entry: number;
+  stop: number;
+  tp1: number;
+  tp2: number;
+  label: string;
+  /** line captions (default Stop / TP1 / TP2) */
+  names?: { stop: string; tp1: string; tp2: string };
+};
 
 /** Arrows under / over the signal bars, their results, and a position box for the latest running setup. */
 export class SignalMarkers extends Base {
@@ -253,9 +263,9 @@ export class SignalMarkers extends Base {
             ctx.fillText(text, right - 2, yy - 3);
           };
           line(ye, "#a1a1aa", [], `${L.label} entry`);
-          line(ys, "#ef4444", [4, 3], "Stop");
-          line(y1, "#10b981", [4, 3], "TP1");
-          line(y2, "#10b981", [], "TP2");
+          line(ys, "#ef4444", [4, 3], L.names?.stop ?? "Stop");
+          line(y1, L.names ? "#a1a1aa" : "#10b981", [4, 3], L.names?.tp1 ?? "TP1");
+          line(y2, "#10b981", [], L.names?.tp2 ?? "TP2");
         }
       }
       ctx.textAlign = "center";
@@ -288,6 +298,199 @@ export class SignalMarkers extends Base {
           ctx.font = "9px sans-serif";
           ctx.fillStyle = m.r > 0 ? "#34d399" : m.r < 0 ? "#f87171" : "#a1a1aa";
           ctx.fillText(`${m.r > 0 ? "+" : ""}${m.r.toFixed(1)}R`, x, ty + dir * 11 + (long ? 0 : 6));
+        }
+      }
+    });
+  }
+}
+
+// ---------- Supply & Demand ----------
+
+export type SdDrawing = {
+  zones: {
+    kind: "demand" | "supply";
+    top: number;
+    bottom: number;
+    from: number;
+    tested: boolean;
+    label: string;
+  }[];
+  labels: { time: number; price: number; text: string; above: boolean }[];
+  breaks: {
+    from: number;
+    to: number;
+    price: number;
+    text: string;
+    up: boolean;
+  }[];
+  fib: {
+    from: number;
+    up: boolean;
+    lines: { r: number; price: number }[];
+  } | null;
+  keys: { text: string; price: number; kind: "high" | "low" | "close" }[];
+  trend: {
+    a: { time: number; price: number };
+    b: { time: number; price: number };
+    dir: "up" | "down";
+    brokenTime?: number;
+    end: number;
+  } | null;
+};
+
+/** Supply / demand zones, structure labels and breaks, Fibonacci of the current leg, key levels and the trendline. */
+export class SdLayer extends Base {
+  private d: SdDrawing | null = null;
+  private visible = true;
+  constructor() {
+    super("bottom");
+  }
+  setData(d: SdDrawing) {
+    this.d = d;
+    this.update();
+  }
+  setVisible(v: boolean) {
+    this.visible = v;
+    this.update();
+  }
+
+  protected paint(target: CanvasRenderingTarget2D) {
+    const { chart, series, d } = this;
+    if (!chart || !series || !this.visible || !d) return;
+    const ts = chart.timeScale();
+    const X = (t: number) => ts.timeToCoordinate(t as UTCTimestamp);
+    const Y = (p: number) => series.priceToCoordinate(p);
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const right = mediaSize.width;
+      const text = (s: string, x: number, y: number, color: string, align: CanvasTextAlign = "left", font = "10px sans-serif") => {
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.fillText(s, x, y);
+      };
+      const hline = (x0: number, x1: number, y: number, color: string, dash: number[] = [], width = 1) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(x0, Math.round(y) + 0.5);
+        ctx.lineTo(x1, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      };
+
+      // Fibonacci of the current leg: discount (longs) / premium (shorts) half shaded, OTE band stronger
+      if (d.fib) {
+        const x0 = X(d.fib.from);
+        const at = (r: number) => d.fib!.lines.find((l) => l.r === r)?.price;
+        const p5 = at(0.5),
+          p1 = at(1),
+          o1 = at(0.618),
+          o2 = at(0.786);
+        if (x0 !== null && p5 !== undefined && p1 !== undefined) {
+          const left = Math.max(0, x0);
+          const y5 = Y(p5),
+            y1 = Y(p1);
+          if (y5 !== null && y1 !== null) {
+            ctx.fillStyle = d.fib.up ? "rgba(16,185,129,0.05)" : "rgba(239,68,68,0.05)";
+            ctx.fillRect(left, Math.min(y5, y1), right - left, Math.abs(y1 - y5));
+          }
+          if (o1 !== undefined && o2 !== undefined) {
+            const ya = Y(o1),
+              yb = Y(o2);
+            if (ya !== null && yb !== null) {
+              ctx.fillStyle = "rgba(245,158,11,0.08)";
+              ctx.fillRect(left, Math.min(ya, yb), right - left, Math.abs(yb - ya));
+            }
+          }
+          for (const l of d.fib.lines) {
+            const y = Y(l.price);
+            if (y === null) continue;
+            const strong = l.r === 0.5;
+            hline(left, right, y, strong ? "rgba(245,158,11,0.8)" : "rgba(161,161,170,0.45)", strong ? [] : [2, 3]);
+            text(`${(l.r * 100).toFixed(1).replace(".0", "")}%${l.r === 0.5 ? " equilibrium" : l.r === 0.618 ? " OTE" : ""}`, left + 4, y - 3, strong ? "#f59e0b" : "#a1a1aa");
+          }
+          text(d.fib.up ? "Discount (buy zone) below 50%" : "Premium (sell zone) above 50%", left + 4, (Y(p1) ?? 0) + (d.fib.up ? 12 : -6), d.fib.up ? "#34d399" : "#f87171");
+        }
+      }
+
+      // supply / demand zones, extended to the right edge
+      for (const z of d.zones) {
+        const x0 = X(z.from);
+        const yt = Y(z.top),
+          yb = Y(z.bottom);
+        if (x0 === null || yt === null || yb === null || x0 > right) continue;
+        const left = Math.max(0, x0);
+        const demand = z.kind === "demand";
+        const a = z.tested ? 0.1 : 0.2;
+        ctx.fillStyle = demand ? `rgba(16,185,129,${a})` : `rgba(239,68,68,${a})`;
+        ctx.fillRect(left, yt, right - left, yb - yt);
+        ctx.strokeStyle = demand ? "rgba(16,185,129,0.6)" : "rgba(239,68,68,0.6)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash(z.tested ? [3, 3] : []);
+        ctx.strokeRect(left + 0.5, yt + 0.5, right - left - 1, yb - yt);
+        ctx.setLineDash([]);
+        if (yb - yt >= 9) text(`${z.label}${z.tested ? " · tested" : " · fresh"}`, left + 4, (yt + yb) / 2 + 3.5, demand ? "#34d399" : "#f87171");
+      }
+
+      // key levels: previous month / week / day high, low, close
+      // levels a few pixels apart share one caption ("PWH · PDH")
+      const keys = d.keys
+        .map((k) => ({ ...k, y: Y(k.price) }))
+        .filter((k): k is typeof k & { y: number } => k.y !== null)
+        .sort((a, b) => a.y - b.y);
+      let lastY = -Infinity;
+      let group: string[] = [];
+      keys.forEach((k, i) => {
+        const color = k.kind === "high" ? "rgba(244,114,182,0.7)" : k.kind === "low" ? "rgba(96,165,250,0.7)" : "rgba(161,161,170,0.55)";
+        hline(right * 0.55, right, k.y, color, k.kind === "close" ? [1, 3] : [6, 3]);
+        group = k.y - lastY < 10 ? [...group, k.text] : [k.text];
+        lastY = k.y;
+        const next = keys[i + 1];
+        if (!next || next.y - k.y >= 10) text(group.join(" · "), right * 0.55 + 2, k.y - 3, color);
+      });
+
+      // trendline through the last two higher lows / lower highs, extended to the last bar
+      if (d.trend) {
+        const t = d.trend;
+        const slope = (t.b.price - t.a.price) / (t.b.time - t.a.time);
+        const endT = t.brokenTime ?? t.end;
+        const xa = X(t.a.time),
+          xe = X(endT);
+        const ya = Y(t.a.price),
+          ye = Y(t.b.price + slope * (endT - t.b.time));
+        if (xa !== null && xe !== null && ya !== null && ye !== null) {
+          ctx.strokeStyle = t.brokenTime ? "rgba(161,161,170,0.6)" : "#38bdf8";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash(t.brokenTime ? [4, 3] : []);
+          ctx.beginPath();
+          ctx.moveTo(xa, ya);
+          ctx.lineTo(xe, ye);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          text(t.brokenTime ? "Trendline broken" : t.dir === "up" ? "Uptrend line" : "Downtrend line", xe + 4, ye, t.brokenTime ? "#a1a1aa" : "#38bdf8");
+        }
+      }
+
+      // structure: BOS / CHoCH lines and swing labels
+      for (const b of d.breaks) {
+        const x0 = X(b.from),
+          x1 = X(b.to),
+          y = Y(b.price);
+        if (x0 === null || x1 === null || y === null) continue;
+        const color = b.text === "CHoCH" ? "#f59e0b" : b.up ? "#10b981" : "#ef4444";
+        hline(x0, x1, y, color, [3, 2]);
+        text(b.text, (x0 + x1) / 2, b.up ? y - 3 : y + 10, color, "center", "bold 9px sans-serif");
+      }
+      const vr = ts.getVisibleLogicalRange();
+      const spacing = vr ? mediaSize.width / Math.max(1, vr.to - vr.from) : 6;
+      if (spacing >= 3) {
+        for (const l of d.labels) {
+          const x = X(l.time),
+            y = Y(l.price);
+          if (x === null || y === null || x < -10 || x > right + 10) continue;
+          const good = l.text === "HH" || l.text === "HL";
+          text(l.text, x, l.above ? y - 5 : y + 13, good ? "#6ee7b7" : "#fca5a5", "center", "9px sans-serif");
         }
       }
     });

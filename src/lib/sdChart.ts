@@ -1,0 +1,173 @@
+// Turns the Supply & Demand analysis into what the chart draws (zones, structure, Fibonacci, key levels,
+// trendline, entries) and loads the higher-timeframe candles it needs for the bias and key levels.
+import type { Candle, Interval } from "./binance";
+import type { SignalLevels, SignalMark, SdDrawing } from "./chartPrimitives";
+import { autoTrendline, biasModel, fibPrice, followSd, keyLevels, sdSetups, structure, type Bias, type BiasInput, type SdParams } from "./sd";
+import { biasCandlesFor } from "./signals/scan";
+
+/** Monthly, weekly, daily and 4H candles (only those at or above the chart's timeframe). */
+export const loadBiasCandles = (source: "binance" | "yahoo", symbol: string, chartTf: Interval): Promise<BiasInput> => biasCandlesFor(source === "binance" ? "crypto" : "forex", symbol, chartTf);
+
+export const sdParamsFrom = (p: Record<string, number>): SdParams => ({
+  swingLen: Math.max(2, Math.round(p.swing ?? 5)),
+  minRR: p.minRR ?? 2,
+  beAtR: p.beR ?? 1,
+  freshOnly: (p.fresh ?? 1) === 1,
+  needDiscount: (p.discount ?? 1) === 1,
+  useBias: (p.bias ?? 1) !== 2,
+  limitEntry: (p.entry ?? 0) === 1,
+});
+
+export type SdOverlay = {
+  drawing: SdDrawing;
+  marks: SignalMark[];
+  levels: SignalLevels | null;
+  trades: number;
+  wins: number;
+  totalR: number;
+  bias: Bias | null;
+};
+
+const arrow = (t: string) => (t === "up" ? 1 : t === "down" ? -1 : 0);
+export const biasOutputs = (b: Bias | null): Record<string, number[]> => {
+  const o: Record<string, number[]> = {};
+  if (!b) return o;
+  for (const part of b.parts) o[`__b${part.tf}`] = [arrow(part.trend)];
+  o.__bias = [b.dir === "bullish" ? 1 : b.dir === "bearish" ? -1 : 0];
+  return o;
+};
+
+/** Everything the S&D indicator draws, from the chart candles (last one still forming) and higher-timeframe candles. */
+export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput): SdOverlay {
+  const empty: SdOverlay = {
+    drawing: {
+      zones: [],
+      labels: [],
+      breaks: [],
+      fib: null,
+      keys: [],
+      trend: null,
+    },
+    marks: [],
+    levels: null,
+    trades: 0,
+    wins: 0,
+    totalR: 0,
+    bias: null,
+  };
+  if (d.length < 40) return empty;
+  const sp = sdParamsFrom(p);
+  const last = d.length - 1;
+  const closed = d.slice(0, last);
+  const st = structure(closed, sp.swingLen);
+  const useHtf = (p.bias ?? 1) === 1 && Object.keys(htf).length > 0;
+  const bm = useHtf ? biasModel(htf) : null;
+  const levels = keyLevels(closed, {
+    "1M": htf["1M"],
+    "1w": htf["1w"],
+    "1d": htf["1d"],
+  });
+  const out: SdOverlay = {
+    ...empty,
+    drawing: { ...empty.drawing },
+    bias: bm ? bm.now : null,
+  };
+  const end = closed[closed.length - 1];
+
+  // zones still valid, newest first, a few per side
+  const maxZones = Math.round(p.zones ?? 3);
+  const live = st.zones.filter((z) => z.brokenIndex === undefined).reverse();
+  for (const kind of ["demand", "supply"] as const) {
+    for (const z of live.filter((x) => x.kind === kind).slice(0, maxZones)) {
+      out.drawing.zones.push({
+        kind,
+        top: z.top,
+        bottom: z.bottom,
+        from: z.time,
+        tested: z.firstTouchIndex !== undefined,
+        label: `${kind === "demand" ? "Demand" : "Supply"} ${z.origin === "CHoCH" ? "(CHoCH)" : ""}`.trim(),
+      });
+    }
+  }
+  if (p.structure ?? 1) {
+    for (const s of st.swings.slice(-30))
+      if (s.label)
+        out.drawing.labels.push({
+          time: s.time,
+          price: s.price,
+          text: s.label,
+          above: s.kind === "high",
+        });
+    for (const e of st.events.slice(-10))
+      out.drawing.breaks.push({
+        from: e.fromTime,
+        to: e.time,
+        price: e.level,
+        text: e.kind,
+        up: e.dir === "up",
+      });
+  }
+  const leg = st.leg[closed.length - 1];
+  if ((p.fib ?? 1) && leg) {
+    out.drawing.fib = {
+      from: leg.fromTime,
+      up: leg.dir === "up",
+      lines: [0, 0.5, 0.618, 0.705, 0.786, 1].map((r) => ({
+        r,
+        price: fibPrice(leg, r),
+      })),
+    };
+  }
+  if (p.keys ?? 1)
+    out.drawing.keys = levels.map((l) => ({
+      text: l.label,
+      price: l.price,
+      kind: l.kind,
+    }));
+  if (p.trendline ?? 1) {
+    const tl = autoTrendline(closed, st);
+    if (tl) out.drawing.trend = { ...tl, end: end.time };
+  }
+
+  if (p.signals ?? 1) {
+    const setups = sdSetups(closed, sp, {
+      bias: bm ?? undefined,
+      levels,
+      st,
+      to: closed.length,
+    });
+    for (const s of setups) {
+      const o = followSd(s, closed.slice(s.index + 1));
+      const done = o.status !== "open" && o.status !== "be-armed";
+      if (done) {
+        out.trades++;
+        if (o.r > 0) out.wins++;
+        out.totalR += o.r;
+      }
+      out.marks.push({
+        time: s.barTime,
+        side: s.side,
+        label: "SD",
+        high: closed[s.index].high,
+        low: closed[s.index].low,
+        r: done && (p.results ?? 1) ? o.r : undefined,
+      });
+      if (!done)
+        out.levels = {
+          time: s.barTime,
+          side: s.side,
+          entry: s.entry,
+          stop: o.status === "be-armed" ? s.entry : s.stop,
+          tp1: s.be,
+          tp2: s.target,
+          label: `${s.side === "long" ? "Buy" : "Sell"} S&D 1:${s.rr.toFixed(1)}`,
+          names: {
+            stop: o.status === "be-armed" ? "Stop at entry (BE)" : "Stop",
+            tp1: o.status === "be-armed" ? "BE reached" : "Move stop to BE",
+            tp2: `Target · ${s.targetLabel}`,
+          },
+        };
+    }
+  }
+  return out;
+}

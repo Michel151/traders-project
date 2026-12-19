@@ -29,8 +29,9 @@ export function openSignalOnChart(s: TradeSignal) {
     if (st?.charts?.length) {
       const i = Math.min(st.active ?? 0, st.charts.length - 1);
       const inds = st.charts[i].indicators as IndicatorInstance[] | undefined;
-      // show the Signals indicator too, so earlier setups and their results are visible
-      const withSignals = Array.isArray(inds) && !inds.some((x) => x.type === "signals") ? [...inds, newInstance("signals")] : inds;
+      // show the matching indicator too, so earlier setups and their results are visible
+      const want = s.strategy === "sd" ? "sd" : "signals";
+      const withSignals = Array.isArray(inds) && !inds.some((x) => x.type === want) ? [...inds, newInstance(want)] : inds;
       st.charts[i] = { ...st.charts[i], symbol: s.symbol, interval: s.tf, ...(withSignals ? { indicators: withSignals } : {}) };
       localStorage.setItem(MARKETS_KEY, JSON.stringify(st));
     } else localStorage.setItem(MARKETS_KEY, JSON.stringify({ layout: "1", active: 0, charts: [{ symbol: s.symbol, interval: s.tf }] }));

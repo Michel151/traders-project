@@ -9,7 +9,7 @@ export type SmartAlertSettings = {
   tfs: SigTf[];
   markets: SigMarket[];
   cryptoTop: number;
-  signals: { enabled: boolean; minScore: number; strategies: Strategy[]; watchlistOnly: boolean };
+  signals: { enabled: boolean; minScore: number; strategies: Strategy[]; watchlistOnly: boolean; sdAdded?: boolean };
   events: { enabled: boolean; impact: "High" | "Medium"; currencies: string[]; minutesBefore: number };
   delivery: { browser: boolean; sound: boolean; telegram: { enabled: boolean; botToken: string; chatId: string } };
 };
@@ -19,7 +19,7 @@ export const DEFAULT_SETTINGS: SmartAlertSettings = {
   tfs: ["4h"],
   markets: ["crypto", "forex"],
   cryptoTop: 30,
-  signals: { enabled: true, minScore: 65, strategies: ["pullback", "breakout", "reversal", "cross"], watchlistOnly: false },
+  signals: { enabled: true, minScore: 65, strategies: ["pullback", "breakout", "reversal", "cross", "sd"], watchlistOnly: false },
   events: { enabled: true, impact: "High", currencies: [], minutesBefore: 15 },
   delivery: { browser: true, sound: true, telegram: { enabled: false, botToken: "", chatId: "" } },
 };
@@ -35,7 +35,13 @@ export function loadSettings(): SmartAlertSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...s,
-      signals: { ...DEFAULT_SETTINGS.signals, ...s.signals },
+      // S&D arrived later: switch it on once for settings saved before it existed
+      signals: {
+        ...DEFAULT_SETTINGS.signals,
+        ...s.signals,
+        strategies: s.signals?.sdAdded || !s.signals?.strategies ? (s.signals?.strategies ?? DEFAULT_SETTINGS.signals.strategies) : [...new Set([...s.signals.strategies, "sd"])],
+        sdAdded: true,
+      },
       events: { ...DEFAULT_SETTINGS.events, ...s.events },
       delivery: { ...DEFAULT_SETTINGS.delivery, ...s.delivery, telegram: { ...DEFAULT_SETTINGS.delivery.telegram, ...s.delivery?.telegram } },
     };
@@ -67,7 +73,10 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 export function signalMessage(s: TradeSignal): { title: string; body: string; html: string } {
   const title = `${s.side === "long" ? "LONG" : "SHORT"} ${s.label} ${s.tf} · ${STRATEGY_LABEL[s.strategy]} · score ${s.score} (${signalGrade(s)})`;
-  const levels = `Entry ${formatPrice(s.entry)} · Stop ${formatPrice(s.stop)} · TP1 ${formatPrice(s.tp1)} · TP2 ${formatPrice(s.tp2)}`;
+  const levels =
+    s.strategy === "sd"
+      ? `Entry ${formatPrice(s.entry)} · Stop ${formatPrice(s.stop)} · Target ${formatPrice(s.tp2)} (1:${Math.abs((s.tp2 - s.entry) / (s.entry - s.stop)).toFixed(1)}) · Stop to BE at ${formatPrice(s.tp1)}`
+      : `Entry ${formatPrice(s.entry)} · Stop ${formatPrice(s.stop)} · TP1 ${formatPrice(s.tp1)} · TP2 ${formatPrice(s.tp2)}`;
   const why = s.reasons.slice(0, 3).join("; ");
   const watch = s.warnings.slice(0, 2).join("; ");
   const body = `${levels}\nWhy: ${why}${watch ? `\nWatch: ${watch}` : ""}`;

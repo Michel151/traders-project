@@ -1,9 +1,10 @@
 // Browser side of Signals: fetch candles and context, run the engine, keep a history of signals.
-import type { Candle } from "@/lib/binance";
+import type { Candle, Interval } from "@/lib/binance";
 import { cotStats, dollarRead, topTraderRead } from "@/lib/flows/calc";
 import type { Dollar, SmartMoney } from "@/lib/flows/types";
 import type { CalEvent } from "@/lib/news/events";
 import { FOREX_UNIVERSE, cryptoUniverse, pool } from "@/lib/screener";
+import { biasModel, keyLevels, sdSetups, SD_DEFAULTS, type BiasInput, type BiasTf } from "@/lib/sd";
 import {
   HTF,
   backtest,
@@ -18,6 +19,7 @@ import {
   type Side,
   type SigTf,
   type SignalContext,
+  type Setup,
   type Strategy,
 } from "./engine";
 
@@ -50,7 +52,7 @@ export const signalGrade = (s: TradeSignal) => grade(s.score);
 
 // ---------- candles ----------
 
-type AnyTf = SigTf | "1w";
+type AnyTf = Interval;
 const BINANCE = "https://data-api.binance.vision/api/v3";
 
 export async function candlesFor(market: SigMarket, symbol: string, tf: AnyTf, startMs?: number): Promise<Candle[]> {
@@ -64,6 +66,34 @@ export async function candlesFor(market: SigMarket, symbol: string, tf: AnyTf, s
   if (!res.ok) throw new Error(`${symbol} ${res.status}`);
   const rows = (await res.json()) as Candle[];
   return startMs ? rows.filter((c) => c.time * 1000 >= startMs - 86_400_000) : rows.slice(-300);
+}
+
+const TF_SEC: Record<Interval, number> = {
+  "1m": 60,
+  "5m": 300,
+  "15m": 900,
+  "30m": 1800,
+  "1h": 3600,
+  "4h": 14400,
+  "1d": 86400,
+  "1w": 604800,
+  "1M": 2592000,
+};
+
+/** Monthly, weekly, daily and 4H candles at or above a timeframe, for the S&D bias and key levels. */
+export async function biasCandlesFor(market: SigMarket, symbol: string, tf: Interval): Promise<BiasInput> {
+  const tfs = (["1M", "1w", "1d", "4h"] as BiasTf[]).filter((x) => TF_SEC[x] >= TF_SEC[tf]);
+  const out: BiasInput = {};
+  await Promise.all(
+    tfs.map(async (x) => {
+      try {
+        out[x] = await candlesFor(market, symbol, x);
+      } catch {
+        /* a missing timeframe is left out of the bias */
+      }
+    }),
+  );
+  return out;
 }
 
 // ---------- context ----------
@@ -186,6 +216,43 @@ export async function scan(opts: {
         const o = simulate(st, c.slice(st.index + 1, last + 1));
         if (o.status === "open" || o.status === "tp1") found.push({ st, o });
       }
+      // Supply & demand: candidates without the bias first, then the Monthly/Weekly/Daily/4H bias only if needed
+      const closed = c.slice(0, last);
+      const sdFound: { st: Setup & { index: number }; o: Outcome }[] = [];
+      const cands = sdSetups(closed, { ...SD_DEFAULTS, useBias: false }, { from: last - LOOKBACK, to: last });
+      if (cands.length) {
+        const htf = await biasCandlesFor(it.market, it.symbol, tf);
+        const bm = Object.keys(htf).length ? biasModel(htf) : undefined;
+        const levels = keyLevels(closed, {
+          "1M": htf["1M"],
+          "1w": htf["1w"],
+          "1d": htf["1d"],
+        });
+        // run again with the bias and key levels (targets at previous month / week / day levels)
+        for (const s of sdSetups(closed, SD_DEFAULTS, {
+          from: last - LOOKBACK,
+          to: last,
+          bias: bm,
+          levels,
+        })) {
+          const st = {
+            strategy: "sd" as const,
+            side: s.side,
+            barTime: s.barTime,
+            entry: s.entry,
+            stop: s.stop,
+            tp1: s.be,
+            tp2: s.target,
+            reasons: [`Zone ${s.zone.bottom.toPrecision(6)} to ${s.zone.top.toPrecision(6)}, target ${s.targetLabel} (RR 1:${s.rr.toFixed(1)})`, ...s.confluence],
+            warnings: s.warnings,
+            baseScore: s.score,
+            index: s.index,
+          };
+          const o = simulate(st, c.slice(s.index + 1, last + 1));
+          if (o.status === "open" || o.status === "tp1") sdFound.push({ st, o });
+        }
+      }
+      found.push(...sdFound);
       if (!found.length) return;
       // higher timeframe trend only for markets with a setup (saves requests)
       let htfTrend: SignalContext["htfTrend"];

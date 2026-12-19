@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS, UPDATED_EVENT, deliver, loadLog, loadSettings, saveSe
 import { STRATEGIES, type SigTf } from "@/lib/signals/engine";
 
 const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "CNY"];
-const TFS: SigTf[] = ["1h", "4h", "1d"];
+const TFS: SigTf[] = ["15m", "30m", "1h", "4h", "1d"];
 
 function Section({ title, help, children }: { title: string; help?: string; children: React.ReactNode }) {
   return (

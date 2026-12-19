@@ -107,7 +107,7 @@ Requires Node.js 20 or newer.
   - **Token unlocks**: upcoming cliff and linear unlocks with value and % of market cap (DefiLlama dataset).
   - **USD / USDT**: dollar direction from DXY trend and US 10Y yield, USDT/USDC supply flows, USDT dominance,
     the USDT peg and the USDT/IDR premium on Indodax, plus what the dollar move means for each pair.
-- **Signals** (`/signals`): scans crypto (top coins by volume) and forex/gold on 1h, 4h or 1d for four
+- **Signals** (`/signals`): scans crypto (top coins by volume) and forex/gold on 15m, 30m, 1h, 4h or 1d for four
   setups: trend pullback, breakout, RSI reversal and EMA cross. Each setup has entry, stop (structure + ATR),
   TP1 (1.5R) and TP2 (2.5-3R) and a 0-100 score (grade A/B/C) that adds the higher-timeframe trend, smart
   money (Binance top traders for crypto, CFTC COT for currencies), the US dollar direction and warns about
@@ -117,6 +117,15 @@ Requires Node.js 20 or newer.
   The **TradeDesk Signals** chart indicator (Indicators > TradeDesk Signals) draws the same setups on any
   chart: buy/sell arrows with the strategy code (PB pullback, BO breakout, RV RSI reversal, X EMA cross),
   each finished setup's result in R, the stop/TP1/TP2 box of the running setup, and win rate in the legend.
+- **Supply & Demand (your strategy)**: chart indicator (Indicators > Supply & Demand) and a fifth Signals
+  strategy, also on 15m and 30m. Bias from market structure on Monthly, Weekly, Daily and 4H (HH/HL vs LH/LL,
+  BOS and CHoCH, with how the last candle of each closed). Draws supply and demand zones (order blocks behind
+  each break of structure, fresh or tested), the Fibonacci of the current leg (50% equilibrium, 61.8-78.6%
+  OTE, discount and premium), previous month/week/day high, low and close, and an auto trendline. Entries:
+  price returns to a fresh zone in the discount half (premium for shorts) in the bias direction and rejects it
+  (or a limit order at the zone edge), stop under the zone or the previous support/resistance, target the
+  next opposite level only if RR is at least 1:2 (so no buying into resistance or selling into support), stop
+  to break-even at 1R. Score rises when the zone lines up with the OTE or a key level. Logic in `src/lib/sd.ts`.
 - **Smart alerts** (Signals > Smart alerts): automatic scans after each candle close, alerts for new
   signals above a score (optionally watchlist only), reminders before high-impact news, delivered as desktop
   notifications, sound and Telegram (your own bot token, kept in the browser). Runs while TradeDesk is open

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { defOf, type IndicatorInstance } from "@/lib/indicators";
+import { defOf, paramsOf, type IndicatorInstance } from "@/lib/indicators";
 import { XIcon } from "./icons";
 
 /** Settings dialog for one indicator: inputs (lengths) and style (colours). */
@@ -16,7 +16,8 @@ export default function IndicatorSettings({
 }) {
   const def = defOf(instance.type);
   const [tab, setTab] = useState<"inputs" | "style">("inputs");
-  const [params, setParams] = useState(instance.params);
+  // older saved charts may miss newer params: start from their defaults
+  const [params, setParams] = useState(() => paramsOf(instance));
   const [colors, setColors] = useState(instance.colors);
 
   useEffect(() => {

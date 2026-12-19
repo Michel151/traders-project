@@ -348,7 +348,8 @@ export type IndicatorType =
   | "macd"
   | "stoch"
   | "atr"
-  | "signals";
+  | "signals"
+  | "sd";
 
 export type ParamDef = {
   key: string;
@@ -392,6 +393,8 @@ export type IndicatorDef = {
   profile?: boolean;
   /** Draws TradeDesk signal markers, results and the latest setup's levels (computed by the chart). */
   signals?: boolean;
+  /** Draws the Supply & Demand strategy (zones, structure, Fibonacci, key levels, entries); needs higher-timeframe candles. */
+  sd?: boolean;
   /** Legend shows only the short name, not the parameter values. */
   plainTitle?: boolean;
   compute: (candles: Candle[], p: Record<string, number>) => Record<string, number[]>;
@@ -645,6 +648,81 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
       toggle("cross", "EMA cross"),
       toggle("levels", "Stop and targets of the latest setup"),
       toggle("results", "Result of each past setup"),
+    ],
+    outputs: [],
+    compute: () => ({}),
+  },
+  {
+    type: "sd",
+    name: "Supply & Demand (my strategy)",
+    short: "S&D",
+    description:
+      "Order-flow strategy: market structure (HH/HL, BOS, CHoCH) with Monthly/Weekly/Daily/4H bias, supply and demand zones (order blocks), Fibonacci discount/premium, previous month/week/day levels, an auto trendline, and entries with RR at least 1:2, stop under the zone and break-even.",
+    pane: "price",
+    plainTitle: true,
+    sd: true,
+    params: [
+      {
+        key: "bias",
+        label: "Bias from structure on",
+        default: 1,
+        min: 0,
+        max: 2,
+        options: [
+          { value: 1, label: "M / W / D / 4H" },
+          { value: 0, label: "This chart" },
+          { value: 2, label: "Off" },
+        ],
+      },
+      {
+        key: "entry",
+        label: "Entry in the zone",
+        default: 0,
+        min: 0,
+        max: 1,
+        options: [
+          { value: 0, label: "Rejection candle" },
+          { value: 1, label: "Limit at zone" },
+        ],
+      },
+      {
+        key: "swing",
+        label: "Swing length (bars each side)",
+        default: 5,
+        min: 2,
+        max: 20,
+      },
+      {
+        key: "minRR",
+        label: "Minimum RR (1:x)",
+        default: 2,
+        min: 1,
+        max: 10,
+        step: 0.5,
+      },
+      {
+        key: "beR",
+        label: "Move stop to BE at (R)",
+        default: 1,
+        min: 0.5,
+        max: 5,
+        step: 0.5,
+      },
+      toggle("discount", "Only buy in discount / sell in premium (Fib 50%)"),
+      toggle("fresh", "Only fresh zones (first touch)"),
+      {
+        key: "zones",
+        label: "Zones shown per side",
+        default: 3,
+        min: 0,
+        max: 10,
+      },
+      toggle("structure", "Market structure labels (HH/HL, BOS, CHoCH)"),
+      toggle("fib", "Fibonacci of the current leg"),
+      toggle("keys", "Previous month / week / day high, low, close"),
+      toggle("trendline", "Auto trendline"),
+      toggle("signals", "Entry arrows"),
+      toggle("results", "Result of each past entry"),
     ],
     outputs: [],
     compute: () => ({}),

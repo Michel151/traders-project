@@ -22,7 +22,9 @@ import {
 } from "lightweight-charts";
 import { INTERVALS, fetchCandles, formatPrice, roundPrice, openStream, parseKline, type Candle, type Interval } from "@/lib/binance";
 import { candleStep, defOf, instanceTitle, paramsOf, newInstance, type IndicatorInstance, type IndicatorType } from "@/lib/indicators";
-import { CloudFill, SignalMarkers, VolumeProfile, type SignalLevels, type SignalMark } from "@/lib/chartPrimitives";
+import { CloudFill, SdLayer, SignalMarkers, VolumeProfile, type SignalLevels, type SignalMark } from "@/lib/chartPrimitives";
+import { biasOutputs, loadBiasCandles, sdOverlay } from "@/lib/sdChart";
+import type { BiasInput } from "@/lib/sd";
 import { detectAll, simulate, type Strategy } from "@/lib/signals/engine";
 import type { Instrument } from "@/lib/markets";
 import { TIMEZONES, formatDateTime, localZoneName, tickFormatter } from "@/lib/chartTime";
@@ -88,10 +90,14 @@ type Rendered = {
   fill?: CloudFill;
   profile?: VolumeProfile;
   signals?: SignalMarkers;
+  sd?: SdLayer;
+  /** inputs of the last S&D computation: it only reruns when a candle closes or settings change */
+  sdKey?: string;
+  sdOut?: Record<string, number[]>;
   type?: IndicatorType;
 };
 
-const SIG_CODE: Record<Strategy, string> = { pullback: "PB", breakout: "BO", reversal: "RV", cross: "X" };
+const SIG_CODE: Record<Strategy, string> = { pullback: "PB", breakout: "BO", reversal: "RV", cross: "X", sd: "SD" };
 
 /** Run the Signals rules over the chart's closed candles: arrows, results and the latest running setup. */
 function signalOverlay(d: Candle[], p: Record<string, number>) {
@@ -176,6 +182,8 @@ export default function PriceChart({
   const rendered = useRef<Map<string, Rendered>>(new Map());
   const data = useRef<Candle[]>([]);
   const current = useRef(indicators);
+  // Monthly / weekly / daily / 4H candles for the Supply & Demand indicator's bias and key levels.
+  const htf = useRef<{ key: string; candles: BiasInput }>({ key: "", candles: {} });
 
   const [error, setError] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -262,6 +270,25 @@ export default function PriceChart({
           if (Number.isFinite(a[i]) && Number.isFinite(b[i])) pts.push({ time: timeAt(i), a: a[i], b: b[i] });
         }
         r.fill.setData(pts);
+      }
+      if (r.sd) {
+        const closedN = d.length - 1;
+        const key = `${closedN}|${d[closedN - 1]?.time}|${d[closedN - 1]?.close}|${JSON.stringify(params)}|${htf.current.key}`;
+        if (key !== r.sdKey) {
+          r.sdKey = key;
+          r.series.__sd?.setData(d.map((c) => ({ time: t(c), value: c.close })));
+          const o = sdOverlay(d, params, htf.current.candles);
+          r.sd.setData(o.drawing);
+          r.signals?.setData(o.marks, o.levels);
+          r.sdOut = {
+            __trades: [o.trades],
+            __wins: [o.wins],
+            __r: [o.totalR],
+            ...biasOutputs(o.bias),
+          };
+        }
+        r.outputs = r.sdOut ?? {};
+        continue;
       }
       if (r.signals) {
         r.series.__sig?.setData(d.map((c) => ({ time: t(c), value: c.close })));
@@ -374,7 +401,8 @@ export default function PriceChart({
     for (const r of rendered.current.values()) {
       if (r.fill) r.series[r.type ? (defOf(r.type).fill?.a ?? "") : ""]?.detachPrimitive(r.fill);
       if (r.profile) r.series.__vp?.detachPrimitive(r.profile);
-      if (r.signals) r.series.__sig?.detachPrimitive(r.signals);
+      if (r.signals) (r.series.__sig ?? r.series.__sd)?.detachPrimitive(r.signals);
+      if (r.sd) r.series.__sd?.detachPrimitive(r.sd);
       for (const s of Object.values(r.series)) c.removeSeries(s);
     }
     rendered.current.clear();
@@ -432,6 +460,27 @@ export default function PriceChart({
         );
         series.__sig = helper;
         r.signals = new SignalMarkers();
+        helper.attachPrimitive(r.signals);
+      }
+      if (def.sd) {
+        // An invisible helper series carries the S&D drawing (zones, structure, Fib) and its entry arrows.
+        const helper = c.addSeries(
+          LineSeries,
+          {
+            color: "rgba(0,0,0,0)",
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+            visible: inst.visible,
+            autoscaleInfoProvider: () => null,
+          },
+          0,
+        );
+        series.__sd = helper;
+        r.sd = new SdLayer();
+        r.signals = new SignalMarkers();
+        helper.attachPrimitive(r.sd);
         helper.attachPrimitive(r.signals);
       }
       if (def.profile) {
@@ -534,6 +583,30 @@ export default function PriceChart({
       window.clearInterval(timer);
     };
   }, [symbol, source, interval, renderIndicators, paintMain]);
+
+  // Higher-timeframe candles for the Supply & Demand indicator (bias + key levels), refreshed every 15 minutes.
+  const needsHtf = indicators.some((i) => defOf(i.type).sd);
+  useEffect(() => {
+    if (!needsHtf) return;
+    let cancelled = false;
+    const load = async () => {
+      const candles = await loadBiasCandles(source, symbol, interval);
+      if (cancelled) return;
+      const last = Object.values(candles).map((c) => c?.[c.length - 1]?.close ?? 0);
+      htf.current = {
+        key: `${symbol}|${interval}|${Date.now()}|${last.join(",")}`,
+        candles,
+      };
+      renderIndicators();
+    };
+    htf.current = { key: "", candles: {} };
+    load();
+    const timer = window.setInterval(load, 15 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [needsHtf, symbol, source, interval, renderIndicators]);
 
   // Chart type: style the candle series or swap in a bar / line / area series.
   useEffect(() => {
@@ -935,6 +1008,35 @@ export default function PriceChart({
                 {fmtVal(outputs[o.key]?.[idx])}
               </span>
             ))}
+            {def.sd && (
+              <span className="text-zinc-400" title="Higher-timeframe market structure (bias) and the finished entries on this chart: win rate and total R">
+                {(["1M", "1w", "1d", "4h"] as const)
+                  .filter((tf) => outputs[`__b${tf}`])
+                  .map((tf) => {
+                    const v = outputs[`__b${tf}`][0];
+                    return (
+                      <span key={tf} className={`mr-1 ${v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-zinc-500"}`}>
+                        {tf === "1M" ? "M" : tf === "1w" ? "W" : tf === "1d" ? "D" : "4H"}
+                        {v > 0 ? "▲" : v < 0 ? "▼" : "–"}
+                      </span>
+                    );
+                  })}
+                {outputs.__bias && (
+                  <span className={`mr-2 font-medium ${outputs.__bias[0] > 0 ? "text-emerald-400" : outputs.__bias[0] < 0 ? "text-red-400" : "text-zinc-400"}`}>
+                    {outputs.__bias[0] > 0 ? "Bias: buy only" : outputs.__bias[0] < 0 ? "Bias: sell only" : "Bias: mixed, wait"}
+                  </span>
+                )}
+                {outputs.__trades && (
+                  <>
+                    {outputs.__trades[0]} done · {outputs.__trades[0] ? `${Math.round((outputs.__wins[0] / outputs.__trades[0]) * 100)}% win · ` : ""}
+                    <span className={outputs.__r[0] >= 0 ? "text-emerald-400" : "text-red-400"}>
+                      {outputs.__r[0] >= 0 ? "+" : ""}
+                      {outputs.__r[0].toFixed(1)}R
+                    </span>
+                  </>
+                )}
+              </span>
+            )}
             {def.signals && outputs.__trades && (
               <span className="text-zinc-400" title="Finished setups on this chart: win rate and total result in R (half at TP1, rest at TP2)">
                 {outputs.__trades[0]} done · {outputs.__trades[0] ? `${Math.round((outputs.__wins[0] / outputs.__trades[0]) * 100)}% win · ` : ""}

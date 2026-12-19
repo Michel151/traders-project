@@ -2,21 +2,27 @@
 // Pure functions only (no fetching), so the same code runs live, in the backtest and in unit tests.
 import type { Candle } from "@/lib/binance";
 import { atr, ema, rsi } from "@/lib/indicators";
+import { followSd, sdSetups, SD_DEFAULTS } from "@/lib/sd";
 
-export type SigTf = "1h" | "4h" | "1d";
+export type SigTf = "15m" | "30m" | "1h" | "4h" | "1d";
 export type Side = "long" | "short";
-export type Strategy = "pullback" | "breakout" | "reversal" | "cross";
+export type Strategy = "pullback" | "breakout" | "reversal" | "cross" | "sd";
 
 export const STRATEGIES: { id: Strategy; label: string; help: string }[] = [
   { id: "pullback", label: "Trend pullback", help: "In a clear trend (EMA 20 above EMA 50 for longs), price dips to the EMA 20 and closes back in the trend direction. Buying the dip in an uptrend." },
   { id: "breakout", label: "Breakout", help: "Close above the highest high of the last 20 bars (below the lowest low for shorts) on a big bar or heavy volume." },
   { id: "reversal", label: "RSI reversal", help: "RSI(14) climbs back above 30 after being oversold (or falls back below 70) with a candle in the new direction. Counter-trend, so smaller targets." },
   { id: "cross", label: "EMA cross", help: "EMA 20 crosses EMA 50 and price closes on the same side. Early sign of a new trend." },
+  {
+    id: "sd",
+    label: "Supply & demand",
+    help: "Your strategy: Monthly/Weekly/Daily/4H market structure sets the direction; entry when price comes back to a fresh demand zone (order block) in the discount half of the leg (supply in premium for shorts) and rejects it. Stop under the zone or previous support, target the next opposite level with RR at least 1:2, stop to break-even at 1R.",
+  },
 ];
 export const STRATEGY_LABEL = Object.fromEntries(STRATEGIES.map((s) => [s.id, s.label])) as Record<Strategy, string>;
 
 /** Targets in R (multiples of the risk) per strategy: half the position at tp1, the rest at tp2. */
-const TARGETS: Record<Strategy, [number, number]> = { pullback: [1.5, 3], breakout: [1.5, 3], reversal: [1.5, 2.5], cross: [1.5, 3] };
+const TARGETS: Record<Strategy, [number, number]> = { pullback: [1.5, 3], breakout: [1.5, 3], reversal: [1.5, 2.5], cross: [1.5, 3], sd: [1, 2] };
 
 export type Setup = {
   strategy: Strategy;
@@ -28,6 +34,10 @@ export type Setup = {
   tp2: number;
   reasons: string[];
   volumeConfirmed?: boolean;
+  /** starting score when the strategy scores itself (S&D confluence) */
+  baseScore?: number;
+  /** warnings found by the strategy itself */
+  warnings?: string[];
 };
 
 export type Series = { close: number[]; e20: number[]; e50: number[]; rsi: number[]; atr: number[]; avgVol: number[] };
@@ -162,11 +172,12 @@ export function trendOf(c: Candle[]): "up" | "down" | "mixed" {
 /** 0-100 score from the setup plus context, with the reasons and warnings that moved it. */
 export function scoreSetup(st: Setup, ctx: SignalContext): { score: number; reasons: string[]; warnings: string[] } {
   const reasons = [...st.reasons];
-  const warnings: string[] = [];
-  let score = { pullback: 55, breakout: 50, reversal: 42, cross: 48 }[st.strategy];
+  const warnings: string[] = [...(st.warnings ?? [])];
+  let score = st.baseScore ?? { pullback: 55, breakout: 50, reversal: 42, cross: 48, sd: 55 }[st.strategy];
   if (st.volumeConfirmed) score += 5;
   const want = st.side === "long" ? "up" : "down";
-  if (ctx.htfTrend) {
+  // S&D already follows its own Monthly/Weekly/Daily/4H bias
+  if (ctx.htfTrend && st.strategy !== "sd") {
     if (ctx.htfTrend === want) {
       score += 15;
       reasons.push(`${ctx.htfName ?? "Higher timeframe"} trend agrees (${ctx.htfTrend})`);
@@ -215,6 +226,13 @@ export type Outcome = { status: "open" | "stopped" | "tp1" | "tp2" | "breakeven"
 export function simulate(st: Pick<Setup, "side" | "entry" | "stop" | "tp1" | "tp2" | "barTime" | "strategy">, after: Candle[], maxBars = 48): Outcome {
   const long = st.side === "long";
   const risk = Math.abs(st.entry - st.stop);
+  if (st.strategy === "sd") {
+    // S&D: tp1 is the break-even trigger, the whole position exits at tp2
+    const o = followSd({ side: st.side, entry: st.entry, stop: st.stop, be: st.tp1, target: st.tp2, barTime: st.barTime }, after, Math.max(maxBars, 120));
+    const bars = after.filter((b) => b.time > st.barTime && (o.resolvedTime === undefined || b.time <= o.resolvedTime)).length;
+    const status = o.status === "target" ? "tp2" : o.status === "be-armed" ? "tp1" : o.status;
+    return { status, r: o.r, tp1Hit: o.status !== "open" && o.status !== "stopped", resolvedAt: o.resolvedTime, bars };
+  }
   const [r1, r2] = TARGETS[st.strategy];
   let tp1Hit = false;
   let stop = st.stop;
@@ -254,6 +272,16 @@ export function backtest(c: Candle[], withVolume: boolean, maxBars = 48): BtStat
       b.totalR += o.r;
       by.set(st.strategy, b);
     }
+    // S&D with this chart's own structure as the bias (the live scan uses Monthly/Weekly/Daily/4H)
+    const b: BtStat = { strategy: "sd", trades: 0, wins: 0, totalR: 0 };
+    for (const s of sdSetups(c, SD_DEFAULTS, { to: c.length - 1 })) {
+      const o = followSd(s, c.slice(s.index + 1), Math.max(maxBars, 120));
+      if (o.status === "open" || o.status === "be-armed") continue;
+      b.trades++;
+      if (o.r > 0) b.wins++;
+      b.totalR += o.r;
+    }
+    if (b.trades) by.set("sd", b);
   }
   return [...by.values()];
 }
@@ -271,5 +299,11 @@ export function mergeStats(all: BtStat[][]): BtStat[] {
   return STRATEGIES.map((s) => by.get(s.id) ?? { strategy: s.id, trades: 0, wins: 0, totalR: 0 });
 }
 
-export const HTF: Record<SigTf, { tf: "4h" | "1d" | "1w"; name: string }> = { "1h": { tf: "4h", name: "4h" }, "4h": { tf: "1d", name: "Daily" }, "1d": { tf: "1w", name: "Weekly" } };
-export const TF_SECONDS: Record<SigTf, number> = { "1h": 3600, "4h": 14400, "1d": 86400 };
+export const HTF: Record<SigTf, { tf: "1h" | "4h" | "1d" | "1w"; name: string }> = {
+  "15m": { tf: "1h", name: "1h" },
+  "30m": { tf: "4h", name: "4h" },
+  "1h": { tf: "4h", name: "4h" },
+  "4h": { tf: "1d", name: "Daily" },
+  "1d": { tf: "1w", name: "Weekly" },
+};
+export const TF_SECONDS: Record<SigTf, number> = { "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400 };

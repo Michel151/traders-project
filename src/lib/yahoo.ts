@@ -9,10 +9,12 @@ const PLAN: Record<Interval, { interval: string; range: string; group?: number }
   "1m": { interval: "1m", range: "5d" },
   "5m": { interval: "5m", range: "1mo" },
   "15m": { interval: "15m", range: "1mo" },
+  "30m": { interval: "30m", range: "1mo" },
   "1h": { interval: "60m", range: "6mo" },
   "4h": { interval: "60m", range: "2y", group: 4 * 3600 },
   "1d": { interval: "1d", range: "5y" },
   "1w": { interval: "1wk", range: "10y" },
+  "1M": { interval: "1mo", range: "max" },
 };
 
 type ChartResult = {
