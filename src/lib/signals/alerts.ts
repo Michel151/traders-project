@@ -67,7 +67,7 @@ function addLog(item: AlertLogItem) {
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function signalMessage(s: TradeSignal): { title: string; body: string; html: string } {
-  const title = `${s.side === "long" ? "LONG" : "SHORT"} ${s.label} ${s.tf} · ${STRATEGY_LABEL[s.strategy]} · score ${s.score} (${signalGrade(s)})`;
+  const title = `${s.pending ? (s.side === "long" ? "PLAN BUY LIMIT" : "PLAN SELL LIMIT") : s.side === "long" ? "LONG" : "SHORT"} ${s.label} ${s.tf} · ${STRATEGY_LABEL[s.strategy]} · score ${s.score} (${signalGrade(s)})`;
   const levels =
     s.strategy === "sd"
       ? `Entry ${formatPrice(s.entry)} · Stop ${formatPrice(s.stop)} · Target ${formatPrice(s.tp2)} (1:${Math.abs((s.tp2 - s.entry) / (s.entry - s.stop)).toFixed(1)}) · Stop to BE at ${formatPrice(s.tp1)}`

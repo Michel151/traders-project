@@ -14,6 +14,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   breakeven: { label: "TP1 then entry", cls: "bg-emerald-950 text-emerald-300" },
   stopped: { label: "stopped", cls: "bg-red-950 text-red-300" },
   expired: { label: "expired", cls: "bg-zinc-800 text-zinc-400" },
+  missed: { label: "limit not filled", cls: "bg-zinc-800 text-zinc-500" },
 };
 
 export default function SignalHistory({ onChart }: { onChart: (s: TradeSignal) => void }) {

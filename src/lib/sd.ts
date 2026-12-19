@@ -38,6 +38,8 @@ export type Zone = {
   origin: "BOS" | "CHoCH";
   brokenIndex?: number; // closed through: no longer valid
   firstTouchIndex?: number;
+  /** set for a zone found on a higher timeframe (4H, Daily) and projected on this chart */
+  tf?: string;
 };
 export type Leg = {
   from: number;
@@ -115,6 +117,8 @@ export function structure(c: Candle[], len = 5): Structure {
   let lastLow: Swing | undefined; // last confirmed swing low (for the leg start)
   let lastHigh: Swing | undefined;
   let curLeg: Leg | null = null;
+  // bar of the last break: a change of character takes its zone from the true extreme of the old trend
+  let lastBreak: number | undefined;
   let si = 0;
   for (let i = 0; i < n; i++) {
     // swings become known `len` bars after they print
@@ -138,7 +142,7 @@ export function structure(c: Candle[], len = 5): Structure {
         time: bar.time,
         index: i,
       });
-      zones.push(...orderBlock(c, a, hi.index, i, "demand", cur === "down" ? "CHoCH" : "BOS"));
+      zones.push(...orderBlock(c, a, cur === "down" && lastBreak !== undefined ? Math.min(hi.index, lastBreak) : hi.index, i, "demand", cur === "down" ? "CHoCH" : "BOS"));
       cur = "up";
       // leg starts at the lowest low between the broken high and now
       let m = hi.index;
@@ -152,6 +156,7 @@ export function structure(c: Candle[], len = 5): Structure {
         dir: "up",
       };
       hi = undefined;
+      lastBreak = i;
     } else if (lo && bar.close < lo.price) {
       events.push({
         kind: cur === "up" ? "CHoCH" : "BOS",
@@ -161,7 +166,7 @@ export function structure(c: Candle[], len = 5): Structure {
         time: bar.time,
         index: i,
       });
-      zones.push(...orderBlock(c, a, lo.index, i, "supply", cur === "up" ? "CHoCH" : "BOS"));
+      zones.push(...orderBlock(c, a, cur === "up" && lastBreak !== undefined ? Math.min(lo.index, lastBreak) : lo.index, i, "supply", cur === "up" ? "CHoCH" : "BOS"));
       cur = "down";
       let m = lo.index;
       for (let k = lo.index; k <= i; k++) if (c[k].high > c[m].high) m = k;
@@ -174,6 +179,7 @@ export function structure(c: Candle[], len = 5): Structure {
         dir: "down",
       };
       lo = undefined;
+      lastBreak = i;
     }
     // extend the leg while price keeps going
     if (curLeg && curLeg.dir === "up" && bar.high > curLeg.to) curLeg = { ...curLeg, to: bar.high, toTime: bar.time };
@@ -430,6 +436,108 @@ export function biasModel(htf: BiasInput, len = 3): BiasModel {
   return { at, now };
 }
 
+// ---------- higher-timeframe zones ----------
+
+const HTF_ZONE_TF: { tf: "1d" | "4h"; name: string; sec: number }[] = [
+  { tf: "1d", name: "Daily", sec: 86400 },
+  { tf: "4h", name: "4H", sec: 14400 },
+];
+
+/**
+ * Supply / demand zones of the 4H and Daily charts, mapped onto this chart's bars: when each became known
+ * (after the higher-timeframe candle that confirmed it closed), when price first came back, when it broke.
+ */
+export function projectZones(c: Candle[], htf: BiasInput, chartSec: number, len = 3): Zone[] {
+  const out: Zone[] = [];
+  if (!c.length) return out;
+  const idxAt = (t: number) => {
+    let lo = 0, hi = c.length - 1, ans = c.length;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (c[mid].time >= t) {
+        ans = mid;
+        hi = mid - 1;
+      } else lo = mid + 1;
+    }
+    return ans;
+  };
+  for (const { tf, name, sec } of HTF_ZONE_TF) {
+    const list = htf[tf];
+    if (!list || list.length < 30 || sec <= chartSec) continue;
+    const st = structure(list, len);
+    for (const z of st.zones) {
+      // broken on its own timeframe before this chart starts: gone
+      if (z.brokenIndex !== undefined && list[z.brokenIndex].time + sec <= c[0].time) continue;
+      const createdIndex = Math.max(0, idxAt(list[z.createdIndex].time + sec));
+      if (createdIndex >= c.length) continue;
+      const pz: Zone = { kind: z.kind, top: z.top, bottom: z.bottom, time: z.time, index: Math.max(0, idxAt(z.time)), createdIndex, origin: z.origin, tf: name };
+      for (let i = createdIndex + 1; i < c.length; i++) {
+        const b = c[i];
+        if (pz.kind === "demand") {
+          if (pz.firstTouchIndex === undefined && b.low <= pz.top) pz.firstTouchIndex = i;
+          if (b.close < pz.bottom) {
+            pz.brokenIndex = i;
+            break;
+          }
+        } else {
+          if (pz.firstTouchIndex === undefined && b.high >= pz.bottom) pz.firstTouchIndex = i;
+          if (b.close > pz.top) {
+            pz.brokenIndex = i;
+            break;
+          }
+        }
+      }
+      out.push(pz);
+    }
+  }
+  return out;
+}
+
+const zoneName = (z: Zone) => `${z.tf ? `${z.tf} ` : ""}${z.kind}`;
+
+/**
+ * Stop and target for an entry at zone z on bar i. Blocked when a fresh opposite zone sits right above the entry
+ * (buying into resistance / selling into support). Target = the first opposite level at least minRR away.
+ */
+function tradeLevels(
+  long: boolean,
+  entry: number,
+  z: Zone,
+  i: number,
+  a: number,
+  st: Structure,
+  zones: Zone[],
+  levels: KeyLevel[],
+  p: SdParams,
+): { stop: number; target: number; targetLabel: string; rr: number; behindSwing: boolean } | { blocked: string } {
+  let stopBase = long ? z.bottom : z.top;
+  let behindSwing = false;
+  for (const s of st.swings)
+    if (s.index + p.swingLen <= i && s.kind === (long ? "low" : "high") && (long ? s.price <= z.bottom && s.price >= z.bottom - a : s.price >= z.top && s.price <= z.top + a)) {
+      stopBase = long ? Math.min(stopBase, s.price) : Math.max(stopBase, s.price);
+      behindSwing = true;
+    }
+  const stop = long ? stopBase - 0.1 * a : stopBase + 0.1 * a;
+  const risk = long ? entry - stop : stop - entry;
+  if (!(risk > 0)) return { blocked: "no risk" };
+  const ahead = (x: number) => (long ? x - entry : entry - x);
+  const live = (o: Zone) => o.kind !== z.kind && o.createdIndex < i && (o.brokenIndex === undefined || o.brokenIndex > i);
+  // a fresh opposite zone less than half the risk away: that is buying into resistance
+  for (const o of zones)
+    if (live(o) && (o.firstTouchIndex === undefined || o.firstTouchIndex > i)) {
+      const d = ahead(long ? o.bottom : o.top);
+      if (d > 0 && d < 0.5 * risk) return { blocked: "into resistance" };
+    }
+  const opp: { price: number; label: string }[] = [];
+  for (const o of zones) if (live(o)) opp.push({ price: long ? o.bottom : o.top, label: `${zoneName(o)} zone` });
+  for (const s of st.swings) if (s.index + p.swingLen <= i && s.index > i - 300 && s.kind === (long ? "high" : "low")) opp.push({ price: s.price, label: long ? "previous high" : "previous low" });
+  for (const l of levels) opp.push({ price: l.price, label: l.label });
+  const first = opp.filter((o) => ahead(o.price) >= p.minRR * risk).sort((x, y) => ahead(x.price) - ahead(y.price))[0];
+  const rrFallback = Math.max(3, p.minRR);
+  const target = first ? first.price : long ? entry + rrFallback * risk : entry - rrFallback * risk;
+  return { stop, target, targetLabel: first ? first.label : `${rrFallback}R (no level ahead)`, rr: ahead(target) / risk, behindSwing };
+}
+
 // ---------- entries ----------
 
 export type SdParams = {
@@ -483,6 +591,8 @@ export function sdSetups(
     from?: number;
     st?: Structure;
     reasons?: Record<string, number>;
+    /** 4H / Daily zones projected on this chart (projectZones) */
+    htfZones?: Zone[];
   } = {},
 ): SdSetup[] {
   const st = opts.st ?? structure(c, p.swingLen);
@@ -491,6 +601,7 @@ export function sdSetups(
   const out: SdSetup[] = [];
   const used = new Set<Zone>();
   const levels = opts.levels ?? [];
+  const zones = [...st.zones, ...(opts.htfZones ?? [])];
   const why = (k: string) => {
     if (opts.reasons) opts.reasons[k] = (opts.reasons[k] ?? 0) + 1;
   };
@@ -501,14 +612,18 @@ export function sdSetups(
     const bias = opts.bias?.at(bar.time + 1);
     const dir = p.useBias ? (bias && bias.parts.length ? bias.dir : st.trend[i] === "up" ? "bullish" : st.trend[i] === "down" ? "bearish" : "neutral") : "any";
     const leg = st.leg[i];
-    for (const z of st.zones) {
+    for (const z of zones) {
       if (z.createdIndex >= i || used.has(z)) continue;
       // a limit order still fills on the bar that breaks the zone (and is stopped there)
       if (z.brokenIndex !== undefined && (p.limitEntry ? z.brokenIndex < i : z.brokenIndex <= i)) continue;
       // fresh = this is the first visit (a few bars of reaction allowed), not a zone price has already worked
-      if (p.freshOnly && z.firstTouchIndex !== undefined && z.firstTouchIndex < i - 4) continue;
+      // (4H / Daily zones may be traded on a retest: they are strong enough)
+      if (p.freshOnly && !z.tf && z.firstTouchIndex !== undefined && z.firstTouchIndex < i - 4) continue;
       const long = z.kind === "demand";
-      if (dir !== "any" && dir !== (long ? "bullish" : "bearish")) continue;
+      // with the bias; or against it at a 4H / Daily zone once this chart's structure has turned that way
+      const withBias = dir === "any" || dir === (long ? "bullish" : "bearish");
+      const turned = !!z.tf && st.trend[i] === (long ? "up" : "down");
+      if (!withBias && !turned) continue;
       // price taps the zone and the candle rejects it (closes back out in the trade direction)
       const tapped = p.limitEntry
         ? long
@@ -545,51 +660,17 @@ export function sdSetups(
         continue;
       }
 
-      // stop: below the zone, or below the previous support if it is just under the zone
-      let stopBase = long ? z.bottom : z.top;
-      const near = st.swings.filter(
-        (s) => s.index + p.swingLen <= i && s.kind === (long ? "low" : "high") && (long ? s.price <= z.bottom && s.price >= z.bottom - a : s.price >= z.top && s.price <= z.top + a),
-      );
-      if (near.length) {
-        stopBase = long ? Math.min(stopBase, ...near.map((s) => s.price)) : Math.max(stopBase, ...near.map((s) => s.price));
-        confluence.push(`Stop also behind previous ${long ? "support" : "resistance"}`);
-      }
-      const stop = long ? stopBase - 0.1 * a : stopBase + 0.1 * a;
       const entry = p.limitEntry ? (long ? z.top : z.bottom) : bar.close;
-      const risk = long ? entry - stop : stop - entry;
-      if (!(risk > 0)) continue;
-
-      // target: the nearest opposite level (zone, swing, key level). Too close means buying into resistance.
-      const opp: { price: number; label: string }[] = [];
-      for (const o of st.zones)
-        if (o.kind !== z.kind && o.createdIndex < i && (o.brokenIndex === undefined || o.brokenIndex > i))
-          opp.push({
-            price: long ? o.bottom : o.top,
-            label: long ? "supply zone" : "demand zone",
-          });
-      for (const s of st.swings)
-        if (s.index + p.swingLen <= i && s.index > i - 150 && s.kind === (long ? "high" : "low"))
-          opp.push({
-            price: s.price,
-            label: long ? "previous high" : "previous low",
-          });
-      for (const l of levels) opp.push({ price: l.price, label: l.label });
-      const ahead = opp.filter((o) => (long ? o.price > entry + 0.2 * a : o.price < entry - 0.2 * a)).sort((x, y) => (long ? x.price - y.price : y.price - x.price));
-      const first = ahead[0];
-      let target: number, targetLabel: string;
-      if (first) {
-        const rr = (long ? first.price - entry : entry - first.price) / risk;
-        if (rr < p.minRR) {
-          why("level ahead too close (RR)");
-          continue;
-        } // the rule: don't buy at resistance / sell at support
-        target = first.price;
-        targetLabel = first.label;
-      } else {
-        target = long ? entry + 3 * risk : entry - 3 * risk;
-        targetLabel = "3R (no level ahead)";
+      const tl = tradeLevels(long, entry, z, i, a, st, zones, levels, p);
+      if ("blocked" in tl) {
+        why(tl.blocked === "into resistance" ? "fresh opposite zone right ahead" : tl.blocked);
+        continue;
       }
-      const rr = Math.abs(target - entry) / risk;
+      const { stop, target, targetLabel, rr } = tl;
+      const risk = Math.abs(entry - stop);
+      if (tl.behindSwing) confluence.push(`Stop also behind previous ${long ? "support" : "resistance"}`);
+      if (z.tf) confluence.push(`${z.tf} ${z.kind} zone`);
+      if (!withBias) warnings.push(`Against the ${dir} bias: taken because ${z.tf} ${z.kind} held and this chart turned ${long ? "up" : "down"}`);
       // key level inside the zone = stronger zone
       const inZone = levels.filter((l) => l.price >= z.bottom - 0.2 * a && l.price <= z.top + 0.2 * a);
       if (inZone.length) confluence.push(`Key level in the zone: ${inZone.map((l) => l.label).join(", ")}`);
@@ -625,43 +706,48 @@ export function sdSetups(
 }
 
 export type SdResult = {
-  status: "open" | "be-armed" | "target" | "stopped" | "breakeven" | "expired";
+  status: "open" | "be-armed" | "target" | "stopped" | "breakeven" | "expired" | "missed";
   r: number;
   resolvedTime?: number;
+  /** pending limit orders: filled yet? */
+  filled?: boolean;
 };
 
-/** Follow an entry: stop to entry once the BE level trades, full exit at the target. Stop first if one bar hits both. */
-export function followSd(s: Pick<SdSetup, "side" | "entry" | "stop" | "target" | "be" | "barTime" | "stoppedOnEntry">, after: Candle[], maxBars = 120): SdResult {
+/**
+ * Follow an entry: stop to entry once the BE level trades, full exit at the target. Stop first if one bar hits both.
+ * A pending limit order first waits to be filled; if price reaches the target before that, it is missed.
+ */
+export function followSd(s: Pick<SdSetup, "side" | "entry" | "stop" | "target" | "be" | "barTime" | "stoppedOnEntry"> & { pending?: boolean }, after: Candle[], maxBars = 120): SdResult {
   if (s.stoppedOnEntry) return { status: "stopped", r: -1, resolvedTime: s.barTime };
   const long = s.side === "long";
   const risk = Math.abs(s.entry - s.stop);
   let stop = s.stop;
   let armed = false;
+  let filled = !s.pending;
   let n = 0;
+  let waited = 0;
+  const tag = s.pending ? { filled: true } : {};
   for (const b of after) {
     if (b.time <= s.barTime) continue;
+    if (!filled) {
+      if (long ? b.low <= s.entry : b.high >= s.entry) filled = true;
+      else if (long ? b.high >= s.target : b.low <= s.target) return { status: "missed", r: 0, resolvedTime: b.time, filled: false };
+      else if (++waited >= maxBars) return { status: "missed", r: 0, resolvedTime: b.time, filled: false };
+      else continue;
+    }
     n++;
-    if (long ? b.low <= stop : b.high >= stop) return armed ? { status: "breakeven", r: 0, resolvedTime: b.time } : { status: "stopped", r: -1, resolvedTime: b.time };
-    if (long ? b.high >= s.target : b.low <= s.target)
-      return {
-        status: "target",
-        r: Math.abs(s.target - s.entry) / risk,
-        resolvedTime: b.time,
-      };
+    if (long ? b.low <= stop : b.high >= stop) return armed ? { status: "breakeven", r: 0, resolvedTime: b.time, ...tag } : { status: "stopped", r: -1, resolvedTime: b.time, ...tag };
+    if (long ? b.high >= s.target : b.low <= s.target) return { status: "target", r: Math.abs(s.target - s.entry) / risk, resolvedTime: b.time, ...tag };
     if (!armed && (long ? b.high >= s.be : b.low <= s.be)) {
       armed = true;
       stop = s.entry;
     }
     if (n >= maxBars) {
       const move = ((long ? 1 : -1) * (b.close - s.entry)) / risk;
-      return {
-        status: "expired",
-        r: armed ? Math.max(0, move) : move,
-        resolvedTime: b.time,
-      };
+      return { status: "expired", r: armed ? Math.max(0, move) : move, resolvedTime: b.time, ...tag };
     }
   }
-  return { status: armed ? "be-armed" : "open", r: 0 };
+  return { status: armed ? "be-armed" : "open", r: 0, ...(s.pending ? { filled } : {}) };
 }
 
 // ---------- trading plan ----------
@@ -681,7 +767,15 @@ export type SdPlan = {
  * The next trade by the rules when none is running: a limit order at the edge of the nearest fresh zone in the
  * bias direction (in discount / premium), stop behind the zone, target the next opposite level, RR at least minRR.
  */
-export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "neutral" | "any", st: Structure, levels: KeyLevel[] = [], why: Record<string, number> = {}): SdPlan | null {
+export function sdPlan(
+  c: Candle[],
+  p: SdParams,
+  dir: "bullish" | "bearish" | "neutral" | "any",
+  st: Structure,
+  levels: KeyLevel[] = [],
+  why: Record<string, number> = {},
+  htfZones: Zone[] = [],
+): SdPlan | null {
   const no = (k: string) => (why[k] = (why[k] ?? 0) + 1);
   const i = c.length - 1;
   if (i < 30) return null;
@@ -690,13 +784,21 @@ export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "n
   const price = c[i].close;
   const leg = st.leg[i];
   const plans: SdPlan[] = [];
-  for (const z of st.zones) {
-    if (z.brokenIndex !== undefined || (p.freshOnly && z.firstTouchIndex !== undefined)) continue;
+  const zones = [...st.zones, ...htfZones];
+  for (const z of zones) {
+    if (z.createdIndex >= i || z.brokenIndex !== undefined || (p.freshOnly && !z.tf && z.firstTouchIndex !== undefined)) continue;
     const long = z.kind === "demand";
-    if (dir !== "any" && dir !== (long ? "bullish" : "bearish")) continue;
+    // with the bias, or at a 4H / Daily zone once this chart has turned that way
+    if (dir === "neutral" && !z.tf) continue;
+    if (dir !== "any" && dir !== (long ? "bullish" : "bearish") && !(z.tf && st.trend[i] === (long ? "up" : "down"))) continue;
     // price must still be on the right side of the zone (waiting for the pullback)
     if (long ? price <= z.top : price >= z.bottom) {
       no("inside");
+      continue;
+    }
+    // too far away to plan for now (more than 10 ATR)
+    if (Math.abs(price - (long ? z.top : z.bottom)) > 10 * a) {
+      no("far");
       continue;
     }
     if (p.needDiscount) {
@@ -706,26 +808,14 @@ export function sdPlan(c: Candle[], p: SdParams, dir: "bullish" | "bearish" | "n
       }
     }
     no("candidate");
-    let stopBase = long ? z.bottom : z.top;
-    for (const s of st.swings)
-      if (s.index + p.swingLen <= i && s.kind === (long ? "low" : "high") && (long ? s.price <= z.bottom && s.price >= z.bottom - a : s.price >= z.top && s.price <= z.top + a))
-        stopBase = long ? Math.min(stopBase, s.price) : Math.max(stopBase, s.price);
-    const stop = long ? stopBase - 0.1 * a : stopBase + 0.1 * a;
     const entry = long ? z.top : z.bottom;
-    const risk = Math.abs(entry - stop);
-    if (!(risk > 0)) continue;
-    const opp: { price: number; label: string }[] = [];
-    for (const o of st.zones) if (o.kind !== z.kind && o.brokenIndex === undefined) opp.push({ price: long ? o.bottom : o.top, label: long ? "supply zone" : "demand zone" });
-    for (const s of st.swings) if (s.index + p.swingLen <= i && s.index > i - 150 && s.kind === (long ? "high" : "low")) opp.push({ price: s.price, label: long ? "previous high" : "previous low" });
-    for (const l of levels) opp.push({ price: l.price, label: l.label });
-    const first = opp.filter((o) => (long ? o.price > entry + 0.2 * a : o.price < entry - 0.2 * a)).sort((x, y) => (long ? x.price - y.price : y.price - x.price))[0];
-    const target = first ? first.price : long ? entry + 3 * risk : entry - 3 * risk;
-    const rr = Math.abs(target - entry) / risk;
-    if (rr < p.minRR) {
+    const tl = tradeLevels(long, entry, z, i, a, st, zones, levels, p);
+    if ("blocked" in tl) {
       no("rr");
       continue;
     }
-    plans.push({ side: long ? "long" : "short", entry, stop, target, be: long ? entry + p.beAtR * risk : entry - p.beAtR * risk, rr, targetLabel: first ? first.label : "3R (no level ahead)", zone: z });
+    const risk = Math.abs(entry - tl.stop);
+    plans.push({ side: long ? "long" : "short", entry, stop: tl.stop, target: tl.target, be: long ? entry + p.beAtR * risk : entry - p.beAtR * risk, rr: tl.rr, targetLabel: tl.targetLabel, zone: z });
   }
   // the zone closest to price comes first
   plans.sort((x, y) => Math.abs(price - x.entry) - Math.abs(price - y.entry));

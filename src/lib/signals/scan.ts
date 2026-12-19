@@ -4,7 +4,8 @@ import { cotStats, dollarRead, topTraderRead } from "@/lib/flows/calc";
 import type { Dollar, SmartMoney } from "@/lib/flows/types";
 import type { CalEvent } from "@/lib/news/events";
 import { FOREX_UNIVERSE, cryptoUniverse, pool } from "@/lib/screener";
-import { biasModel, keyLevels, sdSetups, SD_DEFAULTS, type BiasInput, type BiasTf } from "@/lib/sd";
+import { biasModel, keyLevels, projectZones, sdPlan, sdSetups, structure, SD_DEFAULTS, type BiasInput, type BiasTf, type Zone } from "@/lib/sd";
+import { formatPrice } from "@/lib/binance";
 import {
   HTF,
   backtest,
@@ -46,6 +47,8 @@ export type TradeSignal = {
   price?: number; // last price at the latest check
   outcome?: Outcome;
   checkedAt?: number;
+  /** a planned limit order (S&D trading plan), not filled when first seen */
+  pending?: boolean;
 };
 
 export const signalGrade = (s: TradeSignal) => grade(s.score);
@@ -216,40 +219,55 @@ export async function scan(opts: {
         const o = simulate(st, c.slice(st.index + 1, last + 1));
         if (o.status === "open" || o.status === "tp1") found.push({ st, o });
       }
-      // Supply & demand: candidates without the bias first, then the Monthly/Weekly/Daily/4H bias only if needed
+      // Supply & demand: needs the Monthly/Weekly/Daily/4H candles (bias, key levels, 4H / Daily zones)
       const closed = c.slice(0, last);
       const sdFound: { st: Setup & { index: number }; o: Outcome }[] = [];
-      const cands = sdSetups(closed, { ...SD_DEFAULTS, useBias: false }, { from: last - LOOKBACK, to: last });
-      if (cands.length) {
-        const htf = await biasCandlesFor(it.market, it.symbol, tf);
-        const bm = Object.keys(htf).length ? biasModel(htf) : undefined;
-        const levels = keyLevels(closed, {
-          "1M": htf["1M"],
-          "1w": htf["1w"],
-          "1d": htf["1d"],
-        });
-        // run again with the bias and key levels (targets at previous month / week / day levels)
-        for (const s of sdSetups(closed, SD_DEFAULTS, {
-          from: last - LOOKBACK,
-          to: last,
-          bias: bm,
-          levels,
-        })) {
-          const st = {
-            strategy: "sd" as const,
-            side: s.side,
-            barTime: s.barTime,
-            entry: s.entry,
-            stop: s.stop,
-            tp1: s.be,
-            tp2: s.target,
-            reasons: [`Zone ${s.zone.bottom.toPrecision(6)} to ${s.zone.top.toPrecision(6)}, target ${s.targetLabel} (RR 1:${s.rr.toFixed(1)})`, ...s.confluence],
-            warnings: s.warnings,
-            baseScore: s.score,
-            index: s.index,
-          };
-          const o = simulate(st, c.slice(s.index + 1, last + 1));
-          if (o.status === "open" || o.status === "tp1") sdFound.push({ st, o });
+      const htf = await biasCandlesFor(it.market, it.symbol, tf);
+      const bm = Object.keys(htf).length ? biasModel(htf) : undefined;
+      const levels = keyLevels(closed, { "1M": htf["1M"], "1w": htf["1w"], "1d": htf["1d"] });
+      const sdSt = structure(closed, SD_DEFAULTS.swingLen);
+      const htfZones = projectZones(closed, htf, TF_SEC[tf]);
+      const zoneText = (z: Zone) => `${z.tf ? `${z.tf} ` : ""}${z.kind} zone ${formatPrice(z.bottom)} to ${formatPrice(z.top)}`;
+      for (const s of sdSetups(closed, SD_DEFAULTS, { from: last - LOOKBACK, to: last, bias: bm, levels, st: sdSt, htfZones })) {
+        const st = {
+          strategy: "sd" as const,
+          side: s.side,
+          barTime: s.barTime,
+          entry: s.entry,
+          stop: s.stop,
+          tp1: s.be,
+          tp2: s.target,
+          reasons: [`Rejection at the ${zoneText(s.zone)}, target ${s.targetLabel} (RR 1:${s.rr.toFixed(1)})`, ...s.confluence],
+          warnings: s.warnings,
+          baseScore: s.score,
+          index: s.index,
+        };
+        const o = simulate(st, c.slice(s.index + 1, last + 1));
+        if (o.status === "open" || o.status === "tp1") sdFound.push({ st, o });
+      }
+      // nothing running: the trading plan (limit order at the nearest valid zone) as a pending signal
+      if (!sdFound.length) {
+        const dir = bm && bm.now.parts.length ? bm.now.dir : sdSt.trend[closed.length - 1] === "up" ? "bullish" : sdSt.trend[closed.length - 1] === "down" ? "bearish" : "neutral";
+        const plan = sdPlan(closed, SD_DEFAULTS, dir, sdSt, levels, {}, htfZones);
+        if (plan) {
+          const against = dir !== "neutral" && dir !== (plan.side === "long" ? "bullish" : "bearish");
+          sdFound.push({
+            st: {
+              strategy: "sd",
+              side: plan.side,
+              barTime: closed[closed.length - 1].time,
+              entry: plan.entry,
+              stop: plan.stop,
+              tp1: plan.be,
+              tp2: plan.target,
+              reasons: [`Limit ${plan.side === "long" ? "buy" : "sell"} at the ${zoneText(plan.zone)}, target ${plan.targetLabel} (RR 1:${plan.rr.toFixed(1)})`],
+              warnings: against ? [`Against the ${dir} bias: ${plan.zone.tf} zone with this chart turned ${plan.side === "long" ? "up" : "down"}`] : dir === "neutral" ? ["Higher timeframes are mixed"] : [],
+              baseScore: 50 + (plan.zone.tf ? 8 : 0) + Math.min(10, Math.round((plan.rr - SD_DEFAULTS.minRR) * 4)) - (against ? 8 : 0),
+              pending: true,
+              index: closed.length - 1,
+            },
+            o: { status: "open", r: 0, tp1Hit: false, bars: 0, filled: false },
+          });
         }
       }
       found.push(...sdFound);
@@ -265,7 +283,8 @@ export async function scan(opts: {
       for (const { st, o } of found) {
         const sc = scoreSetup(st, { ...base, htfTrend, htfName: HTF[tf].name });
         out.signals.push({
-          id: `${it.symbol}|${tf}|${st.strategy}|${st.side}|${st.barTime}`,
+          id: st.pending ? `${it.symbol}|${tf}|sd-plan|${st.side}|${st.entry}` : `${it.symbol}|${tf}|${st.strategy}|${st.side}|${st.barTime}`,
+          pending: st.pending,
           symbol: it.symbol,
           code: it.code,
           label: it.label,
@@ -332,6 +351,8 @@ export function mergeHistory(history: TradeSignal[], fresh: TradeSignal[]): { li
 }
 
 const finished = (s: TradeSignal) => s.outcome && !["open", "tp1"].includes(s.outcome.status);
+// a limit that never filled is not a trade
+const traded = (s: TradeSignal) => finished(s) && s.outcome?.status !== "missed";
 
 /** Re-check signals that are still running against new candles. */
 export async function refreshOutcomes(history: TradeSignal[], signal?: AbortSignal): Promise<TradeSignal[]> {
@@ -363,7 +384,7 @@ export type LiveStat = { key: string; trades: number; wins: number; totalR: numb
 export function liveStats(history: TradeSignal[], keyOf: (s: TradeSignal) => string): LiveStat[] {
   const by = new Map<string, LiveStat>();
   for (const s of history) {
-    if (!finished(s)) continue;
+    if (!traded(s)) continue;
     const k = keyOf(s);
     const b = by.get(k) ?? { key: k, trades: 0, wins: 0, totalR: 0 };
     b.trades++;

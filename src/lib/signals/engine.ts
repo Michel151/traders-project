@@ -38,6 +38,8 @@ export type Setup = {
   baseScore?: number;
   /** warnings found by the strategy itself */
   warnings?: string[];
+  /** a limit order waiting to be filled (S&D trading plan) */
+  pending?: boolean;
 };
 
 export type Series = { close: number[]; e20: number[]; e50: number[]; rsi: number[]; atr: number[]; avgVol: number[] };
@@ -216,22 +218,31 @@ export const grade = (score: number) => (score >= 75 ? "A" : score >= 60 ? "B" :
 
 // ---------- results ----------
 
-export type Outcome = { status: "open" | "stopped" | "tp1" | "tp2" | "breakeven" | "expired"; r: number; tp1Hit: boolean; resolvedAt?: number; bars: number };
+export type Outcome = {
+  /** missed: a planned limit order that never filled before price reached the target */
+  status: "open" | "stopped" | "tp1" | "tp2" | "breakeven" | "expired" | "missed";
+  r: number;
+  tp1Hit: boolean;
+  resolvedAt?: number;
+  bars: number;
+  /** for a planned limit order: whether it has filled */
+  filled?: boolean;
+};
 
 /**
  * Follow a setup through the bars after it. Rules: half closed at tp1 and the stop moves to entry,
  * the rest at tp2. If one bar touches both the stop and a target we assume the stop came first.
  * Expires after `maxBars` bars, closed at the last close.
  */
-export function simulate(st: Pick<Setup, "side" | "entry" | "stop" | "tp1" | "tp2" | "barTime" | "strategy">, after: Candle[], maxBars = 48): Outcome {
+export function simulate(st: Pick<Setup, "side" | "entry" | "stop" | "tp1" | "tp2" | "barTime" | "strategy" | "pending">, after: Candle[], maxBars = 48): Outcome {
   const long = st.side === "long";
   const risk = Math.abs(st.entry - st.stop);
   if (st.strategy === "sd") {
     // S&D: tp1 is the break-even trigger, the whole position exits at tp2
-    const o = followSd({ side: st.side, entry: st.entry, stop: st.stop, be: st.tp1, target: st.tp2, barTime: st.barTime }, after, Math.max(maxBars, 120));
+    const o = followSd({ side: st.side, entry: st.entry, stop: st.stop, be: st.tp1, target: st.tp2, barTime: st.barTime, pending: st.pending }, after, Math.max(maxBars, 120));
     const bars = after.filter((b) => b.time > st.barTime && (o.resolvedTime === undefined || b.time <= o.resolvedTime)).length;
     const status = o.status === "target" ? "tp2" : o.status === "be-armed" ? "tp1" : o.status;
-    return { status, r: o.r, tp1Hit: o.status !== "open" && o.status !== "stopped", resolvedAt: o.resolvedTime, bars };
+    return { status, r: o.r, tp1Hit: o.status === "be-armed" || o.status === "target" || o.status === "breakeven", resolvedAt: o.resolvedTime, bars, ...(st.pending ? { filled: o.filled } : {}) };
   }
   const [r1, r2] = TARGETS[st.strategy];
   let tp1Hit = false;

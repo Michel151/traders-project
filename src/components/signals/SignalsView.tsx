@@ -69,6 +69,9 @@ function SignalCard({ s, now, onChart }: { s: TradeSignal; now: number; onChart:
         <span className="text-xs text-zinc-500">
           {s.tf} · {STRATEGY_LABEL[s.strategy]} · {barsAgo === 0 ? "last closed bar" : `${barsAgo} bar${barsAgo > 1 ? "s" : ""} ago`} ({ago(s.barTime + TF_SECONDS[s.tf], now)})
         </span>
+        {s.pending && (
+          <span className="rounded bg-sky-950 px-1.5 py-0.5 text-[11px] text-sky-300">{s.outcome?.filled ? "Limit filled" : `Plan: ${s.side === "long" ? "buy" : "sell"} limit, waiting for price`}</span>
+        )}
         {s.outcome?.tp1Hit && <span className="rounded bg-emerald-900/60 px-1.5 py-0.5 text-[11px] text-emerald-300">{sd ? "BE level reached, stop at entry" : "TP1 hit, stop at entry"}</span>}
         <div className="ml-auto flex items-center gap-2">
           <span className="font-mono text-xs text-zinc-400">score {s.score}</span>
@@ -79,7 +82,7 @@ function SignalCard({ s, now, onChart }: { s: TradeSignal; now: number; onChart:
       </div>
       <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-xs sm:grid-cols-5">
         <div>
-          <span className="text-zinc-500">Entry </span>
+          <span className="text-zinc-500">{s.pending ? "Limit " : "Entry "}</span>
           {formatPrice(s.entry)}
         </div>
         <div>

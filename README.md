@@ -126,6 +126,9 @@ Requires Node.js 20 or newer.
   (or a limit order at the zone edge), stop under the zone or the previous support/resistance, target the
   next opposite level only if RR is at least 1:2 (so no buying into resistance or selling into support), stop
   to break-even at 1R. Score rises when the zone lines up with the OTE or a key level. Logic in `src/lib/sd.ts`.
+  4H and Daily zones are projected onto lower charts and may be traded against the M/W/D bias once the chart's
+  own structure has turned (e.g. a Daily demand holding plus a 1H CHoCH up). The chart shows a trading plan card
+  (entry, SL, TP, BE), and Signals lists the plan as a pending limit order until price fills it or misses it.
 - **Smart alerts** (Signals > Smart alerts): automatic scans after each candle close, alerts for new
   signals above a score (optionally watchlist only), reminders before high-impact news, delivered as desktop
   notifications, sound and Telegram (your own bot token, kept in the browser). Runs while TradeDesk is open

@@ -3,7 +3,7 @@
 import type { Candle, Interval } from "./binance";
 import type { SignalLevels, SignalMark, SdDrawing } from "./chartPrimitives";
 import { formatPrice } from "./binance";
-import { autoTrendline, biasModel, fibPrice, followSd, keyLevels, sdPlan, sdSetups, structure, type Bias, type BiasInput, type SdParams } from "./sd";
+import { autoTrendline, biasModel, fibPrice, followSd, keyLevels, projectZones, sdPlan, sdSetups, structure, type Bias, type BiasInput, type SdParams } from "./sd";
 import { biasCandlesFor } from "./signals/scan";
 
 /** Monthly, weekly, daily and 4H candles (only those at or above the chart's timeframe). */
@@ -61,6 +61,9 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
   const last = d.length - 1;
   const closed = d.slice(0, last);
   const st = structure(closed, sp.swingLen);
+  // 4H / Daily supply and demand projected on this chart (big zones like the base of a range)
+  const chartSec = closed.length > 1 ? closed[closed.length - 1].time - closed[closed.length - 2].time : 3600;
+  const htfZones = projectZones(closed, htf, chartSec);
   const useHtf = (p.bias ?? 1) === 1 && Object.keys(htf).length > 0;
   const bm = useHtf ? biasModel(htf) : null;
   const levels = keyLevels(closed, {
@@ -81,15 +84,16 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
   const price = end.close;
   // zones still valid: detailed = newest few per side, clean = the nearest one under / over price
   const maxZones = Math.round(p.zones ?? 3);
-  const live = st.zones.filter((z) => z.brokenIndex === undefined).reverse();
+  const live = [...st.zones, ...htfZones].filter((z) => z.brokenIndex === undefined).reverse();
   for (const kind of ["demand", "supply"] as const) {
     const side = live.filter((x) => x.kind === kind);
-    const pick = clean
-      ? side
-          .filter((z) => (kind === "demand" ? z.bottom < price : z.top > price))
-          .sort((a, b) => (kind === "demand" ? b.top - a.top : a.bottom - b.bottom))
-          .slice(0, 1)
-      : side.slice(0, maxZones);
+    // clean: the nearest zone of this chart and the nearest 4H / Daily zone on each side
+    const nearest = (list: typeof side) =>
+      list
+        .filter((z) => (kind === "demand" ? z.bottom < price : z.top > price))
+        .sort((a, b) => (kind === "demand" ? b.top - a.top : a.bottom - b.bottom))
+        .slice(0, 1);
+    const pick = clean ? [...nearest(side.filter((z) => !z.tf)), ...nearest(side.filter((z) => z.tf))] : [...side.filter((z) => !z.tf).slice(0, maxZones), ...side.filter((z) => z.tf).slice(0, maxZones)];
     for (const z of pick) {
       out.drawing.zones.push({
         kind,
@@ -97,7 +101,7 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
         bottom: z.bottom,
         from: z.time,
         tested: z.firstTouchIndex !== undefined,
-        label: clean ? (kind === "demand" ? "Demand" : "Supply") : `${kind === "demand" ? "Demand" : "Supply"} ${z.origin === "CHoCH" ? "(CHoCH)" : ""}`.trim(),
+        label: `${z.tf ? `${z.tf} ` : ""}${kind === "demand" ? "Demand" : "Supply"}${!clean && z.origin === "CHoCH" ? " (CHoCH)" : ""}`,
       });
     }
   }
@@ -156,6 +160,7 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
 
   if (p.signals ?? 1) {
     const setups = sdSetups(closed, sp, {
+      htfZones,
       bias: bm ?? undefined,
       levels,
       st,
@@ -187,7 +192,7 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
   if (!out.levels && (p.plan ?? 1)) {
     const dir = !sp.useBias ? "any" : bm && bm.now.parts.length ? bm.now.dir : st.trend[closed.length - 1] === "up" ? "bullish" : st.trend[closed.length - 1] === "down" ? "bearish" : "neutral";
     const why: Record<string, number> = {};
-    const plan = dir === "neutral" ? null : sdPlan(closed, sp, dir, st, levels, why);
+    const plan = sdPlan(closed, sp, dir, st, levels, why, htfZones);
     if (plan) out.levels = planLevels(plan.side, plan.entry, plan.stop, plan.be, plan.target, plan.rr, plan.targetLabel, end.time, "plan · limit order", sp.beAtR, true);
     else {
       // always show the card: say why there is no trade
@@ -198,8 +203,9 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
         rows.push({ k: "Bias", v: arrows ? `mixed ${arrows}` : "no clear trend" }, { k: "Plan", v: "wait for the timeframes to agree" });
       } else {
         rows.push({ k: "Bias", v: dir === "bullish" ? "bullish, buys only" : "bearish, sells only" });
-        if (why.rr) rows.push({ k: "Zone", v: `${side} zone, but RR < 1:${sp.minRR}` }, { k: "Plan", v: "next level too close, wait" });
+        if (why.rr) rows.push({ k: "Zone", v: `fresh ${side === "demand" ? "supply" : "demand"} zone right ahead` }, { k: "Plan", v: "no room to the target, wait" });
         else if (why.discount) rows.push({ k: "Zone", v: `${side} not in ${dir === "bullish" ? "discount" : "premium"}` }, { k: "Plan", v: "wait for a deeper pullback zone" });
+        else if (why.far && !why.discount) rows.push({ k: "Zone", v: `nearest ${side} zone is far from price` }, { k: "Plan", v: "wait for price to come closer" });
         else if (why.inside) rows.push({ k: "Zone", v: "price is inside the zone" }, { k: "Plan", v: "wait for a rejection candle" });
         else rows.push({ k: "Zone", v: `no fresh ${side} zone` }, { k: "Plan", v: "wait for a new break of structure" });
       }
