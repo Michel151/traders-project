@@ -100,8 +100,17 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
       });
     }
   }
-  if (p.structure ?? 1) {
-    for (const s of clean ? [] : st.swings.slice(-30))
+  // Swing (big picture) structure: the same rules on much longer swings
+  if (p.major ?? 1) {
+    const big = structure(closed, Math.max(sp.swingLen + 1, Math.round(p.majorLen ?? 20)));
+    for (const s of big.swings.slice(clean ? -8 : -16))
+      if (s.label) out.drawing.labels.push({ time: s.time, price: s.price, text: s.label, above: s.kind === "high", major: true });
+    for (const e of big.events.slice(clean ? -2 : -6))
+      out.drawing.breaks.push({ from: e.fromTime, to: e.time, price: e.level, text: e.kind, up: e.dir === "up", major: true });
+  }
+  // internal structure: detailed view only
+  if (!clean && (p.structure ?? 1)) {
+    for (const s of st.swings.slice(-30))
       if (s.label)
         out.drawing.labels.push({
           time: s.time,
@@ -109,7 +118,7 @@ export function sdOverlay(d: Candle[], p: Record<string, number>, htf: BiasInput
           text: s.label,
           above: s.kind === "high",
         });
-    for (const e of st.events.slice(clean ? -1 : -10))
+    for (const e of st.events.slice(-10))
       out.drawing.breaks.push({
         from: e.fromTime,
         to: e.time,

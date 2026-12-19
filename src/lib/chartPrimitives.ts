@@ -315,13 +315,15 @@ export type SdDrawing = {
     tested: boolean;
     label: string;
   }[];
-  labels: { time: number; price: number; text: string; above: boolean }[];
+  /** major = swing (big picture) structure, drawn stronger than internal structure */
+  labels: { time: number; price: number; text: string; above: boolean; major?: boolean }[];
   breaks: {
     from: number;
     to: number;
     price: number;
     text: string;
     up: boolean;
+    major?: boolean;
   }[];
   fib: {
     /** clean view: just the 50% line and the OTE band, captions at the right edge */
@@ -505,19 +507,26 @@ export class SdLayer extends Base {
           y = Y(b.price);
         if (x0 === null || x1 === null || y === null) continue;
         const color = b.text === "CHoCH" ? "#f59e0b" : b.up ? "#10b981" : "#ef4444";
-        hline(x0, x1, y, color, [3, 2]);
-        text(b.text, (x0 + x1) / 2, b.up ? y - 3 : y + 10, color, "center", "bold 9px sans-serif");
+        if (b.major) {
+          hline(x0, x1, y, color, [], 1.5);
+          // caption on the other side of the line from the HH / LL label, so they don't overlap
+          text(b.text, (x0 + x1) / 2, b.up ? y + 12 : y - 4, color, "center", "bold 10px sans-serif");
+        } else {
+          hline(x0, x1, y, color, [2, 3]);
+          text(b.text, (x0 + x1) / 2, b.up ? y - 3 : y + 10, color, "center", "8px sans-serif");
+        }
       }
       const vr = ts.getVisibleLogicalRange();
       const spacing = vr ? mediaSize.width / Math.max(1, vr.to - vr.from) : 6;
-      if (spacing >= 3) {
-        for (const l of d.labels) {
-          const x = X(l.time),
-            y = Y(l.price);
-          if (x === null || y === null || x < -10 || x > right + 10) continue;
-          const good = l.text === "HH" || l.text === "HL";
-          text(l.text, x, l.above ? y - 5 : y + 13, good ? "#6ee7b7" : "#fca5a5", "center", "9px sans-serif");
-        }
+      for (const l of d.labels) {
+        // internal labels only when zoomed in; swing labels always
+        if (!l.major && spacing < 3) continue;
+        const x = X(l.time),
+          y = Y(l.price);
+        if (x === null || y === null || x < -10 || x > right + 10) continue;
+        const good = l.text === "HH" || l.text === "HL";
+        if (l.major) text(l.text, x, l.above ? y - 6 : y + 15, good ? "#34d399" : "#f87171", "center", "bold 11px sans-serif");
+        else text(l.text, x, l.above ? y - 5 : y + 12, good ? "rgba(110,231,183,0.6)" : "rgba(252,165,165,0.6)", "center", "8px sans-serif");
       }
     });
   }
