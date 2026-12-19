@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { formatPrice } from "@/lib/binance";
 import { GROUPS, INSTRUMENTS, crypto, resolveInstrument, type Instrument, type Watchlist as WL } from "@/lib/markets";
 import { allBinanceSymbols, usePrices } from "@/lib/usePrices";
+import { cryptoUniverse } from "@/lib/screener";
 import { StarIcon, XIcon } from "./icons";
 
 type SortKey = "symbol" | "last" | "chg";
@@ -24,6 +25,8 @@ export default function Watchlist({
   const [tab, setTab] = useState<string>("fav");
   const [query, setQuery] = useState("");
   const [binance, setBinance] = useState<string[]>([]);
+  // Crypto tab: the 50 most traded USDT pairs on Binance (24h volume), loaded when the tab opens
+  const [topCrypto, setTopCrypto] = useState<string[]>([]);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
 
@@ -39,8 +42,20 @@ export default function Watchlist({
       return [...known, ...extra];
     }
     if (activeList) return activeList.symbols.map(resolveInstrument).filter((x): x is Instrument => !!x);
+    if (tab === "Crypto" && topCrypto.length) return topCrypto.map(crypto);
     return INSTRUMENTS.filter((i) => i.group === tab);
-  }, [q, binance, activeList, tab]);
+  }, [q, binance, activeList, tab, topCrypto]);
+
+  useEffect(() => {
+    if (tab !== "Crypto" || topCrypto.length) return;
+    let cancelled = false;
+    cryptoUniverse(50)
+      .then((l) => !cancelled && setTopCrypto(l.map((x) => x.symbol)))
+      .catch(() => {}); // keep the built-in list
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, topCrypto.length]);
 
   const prices = usePrices(rows.map((r) => r.id));
 
